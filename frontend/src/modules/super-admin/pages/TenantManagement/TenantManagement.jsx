@@ -1358,7 +1358,7 @@ export default function TenantManagement() {
     const newTenant = {
       ...tenantForm,
       id: `TEN-${String(nextNumber).padStart(3, "0")}`,
-      status: "Pending",
+      status: tenantForm.status || "Pending",
       date: "",
       plan: tenantForm.planName || "Enterprise",
       subscriptionStatus: "Pending Subscription",
@@ -3552,13 +3552,13 @@ export default function TenantManagement() {
               <div>
                 <Building2 size={17} />
                 <span>Admin Name</span>
-                <strong>{selectedTenant.contact || "Not provided"}</strong>
+                <strong>{selectedTenant.adminName || selectedTenant.contact || "Not provided"}</strong>
               </div>
 
               <div>
                 <Mail size={17} />
                 <span>Admin Email</span>
-                <strong>{selectedTenant.email || "Not provided"}</strong>
+                <strong>{selectedTenant.adminEmail || selectedTenant.email || "Not provided"}</strong>
               </div>
 
               <div>

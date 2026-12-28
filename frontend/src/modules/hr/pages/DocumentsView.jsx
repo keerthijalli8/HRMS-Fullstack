@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { hasBackendSession } from '../../../api/index.js';
+import { apiClient, hasBackendSession } from '../../../api/index.js';
 import { KPITile } from '../components/KPITile.jsx';
 import { Icon } from '../components/Icon.jsx';
 import { getQueue } from '../services/onboardingFlow.js';
@@ -245,11 +245,8 @@ export const DocumentsView = ({ currentUser, onTriggerToast }) => {
     }
   ];
 
-  const showDemoDocs =
-    isHR &&
-    repositoryLoaded &&
-    !isLoadingDocs &&
-    backendDocs.length === 0;
+  // BUG-033: Never show fabricated Sample Employee documents when repository is empty.
+  const showDemoDocs = false;
 
   const repositoryDocs = showDemoDocs
     ? sampleDocuments
@@ -406,7 +403,7 @@ export const DocumentsView = ({ currentUser, onTriggerToast }) => {
                   className="px-3 py-1.5 rounded-lg bg-surface2 border border-line text-xs text-ink focus:outline-none focus:border-accent"
                 >
                   <option value="All">All Categories</option>
-                  <option value="Identity Proof">Identity Proof</option>
+                  <option value="Identity">Identity Proof</option>
                   <option value="Educational Degree / Certificate">Educational Degree</option>
                   <option value="Employment / Relieving Letter">Employment Letter</option>
                   <option value="Bank Proof / Cancelled Cheque">Bank Proof</option>
@@ -667,6 +664,46 @@ export const DocumentsView = ({ currentUser, onTriggerToast }) => {
                             {/* Actions */}
                             <td className="py-3.5 px-4 text-right whitespace-nowrap align-top pr-6">
                               <div className="flex items-center justify-end gap-1.5">
+                                {/* Verify / Reject Buttons for HR (BUG-021) */}
+                                {isHR && !isApproved && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      try {
+                                        await apiClient.patch(`/v1/documents/${encodeURIComponent(doc.id)}`, { status: 'Verified' });
+                                        onTriggerToast?.(`Verified "${doc.name}".`);
+                                        loadRepository();
+                                      } catch (err) {
+                                        onTriggerToast?.(err?.message || 'Failed to verify document.');
+                                      }
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-good/10 border border-good/30 text-good hover:bg-good/20 font-semibold text-[11px] transition inline-flex items-center justify-center gap-1.5 shadow-sm cursor-pointer shrink-0"
+                                    title="Verify Document"
+                                  >
+                                    <Icon name="check" className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Verify</span>
+                                  </button>
+                                )}
+                                {isHR && !isRejected && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      try {
+                                        await apiClient.patch(`/v1/documents/${encodeURIComponent(doc.id)}`, { status: 'Rejected' });
+                                        onTriggerToast?.(`Rejected "${doc.name}".`);
+                                        loadRepository();
+                                      } catch (err) {
+                                        onTriggerToast?.(err?.message || 'Failed to reject document.');
+                                      }
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-bad/10 border border-bad/30 text-bad hover:bg-bad/20 font-semibold text-[11px] transition inline-flex items-center justify-center gap-1.5 shadow-sm cursor-pointer shrink-0"
+                                    title="Reject Document"
+                                  >
+                                    <Icon name="x" className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Reject</span>
+                                  </button>
+                                )}
+
                                 {/* View Button */}
                                 <button
                                   type="button"

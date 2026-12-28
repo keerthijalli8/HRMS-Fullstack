@@ -12,7 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -1159,8 +1159,19 @@ def calculate_payroll_run(
             profile = json.loads(emp.profile_json or "{}") if getattr(emp, "profile_json", None) else {}
         except Exception:
             profile = {}
-        join_date = profile.get("joiningDate") or profile.get("dateOfJoining") or profile.get("joinDate")
-        exit_date = profile.get("relievingDate") or profile.get("exitDate") or profile.get("lastWorkingDay") or profile.get("resignationDate")
+        join_date = (
+            getattr(emp, "joining_date", None)
+            or profile.get("joiningDate")
+            or profile.get("dateOfJoining")
+            or profile.get("joinDate")
+        )
+        exit_date = (
+            getattr(emp, "last_working_date", None)
+            or profile.get("relievingDate")
+            or profile.get("exitDate")
+            or profile.get("lastWorkingDay")
+            or profile.get("resignationDate")
+        )
 
         att_summary = compute_attendance_summary(
             cutoff_start=cutoff_start,
@@ -1430,6 +1441,29 @@ def update_payroll_run_status(
                         status.HTTP_409_CONFLICT,
                         f"Record the payment for {other.pay_period} first. Pay runs are paid in order.",
                     )
+        # BUG-015: Mark approved reimbursements included in this run as Paid so they are never paid twice.
+        run_emp_ids = [
+            it.employee_id
+            for it in db.scalars(select(PayrollRunItem).where(PayrollRunItem.payroll_run_id == run.id)).all()
+        ]
+        if run_emp_ids:
+            claims_to_pay = db.scalars(
+                select(Reimbursement).where(
+                    Reimbursement.tenant_id == run.tenant_id,
+                    Reimbursement.employee_id.in_(run_emp_ids),
+                    Reimbursement.status == "Approved",
+                    Reimbursement.include_in_payroll.is_(True),
+                    or_(
+                        Reimbursement.pay_period == run.pay_period,
+                        Reimbursement.pay_period.is_(None),
+                    ),
+                )
+            ).all()
+            for claim in claims_to_pay:
+                claim.status = "Paid"
+                claim.pay_period = run.pay_period
+                claim.updated_by = user.employee_id
+                claim.updated_at = now
         run.paid_by = user.employee_id
         run.paid_at = now
         # Propagate Paid status to payslips & linked approved items
@@ -2129,6 +2163,11 @@ def create_reimbursement(
     db: Session = Depends(get_db),
 ):
     tenant_id = require_verified_tenant_context(db, user)
+    # SEC-05: Reject future-dated reimbursement expense claims
+    from datetime import date as _date
+    exp_date_str = (payload.expenseDate or "").strip()
+    if exp_date_str and exp_date_str > _date.today().isoformat():
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Expense date cannot be in the future.")
     emp = db.get(Employee, user.employee_id)
     now = now_iso()
     rec = Reimbursement(

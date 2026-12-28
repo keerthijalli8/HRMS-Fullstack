@@ -612,8 +612,8 @@ const TeamLeadDashboard = () => {
     canManageApprovals(currentUser);
 
   const firstName =
+    (currentUser?.name && currentUser.name.trim().split(/\s+/)[0]) ||
     currentUser?.firstName ||
-    currentUser?.name?.split(' ')[0] ||
     'Team Lead';
 
   // ==========================================================

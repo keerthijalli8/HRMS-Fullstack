@@ -108,7 +108,7 @@ export const ReportChartsSection = ({ category, data }) => {
                 <div className="font-display font-bold text-ink text-sm">Monthly Headcount Movement & Attrition</div>
                 <div className="text-[11px] text-muted">Joiners vs Exits and Rolling Turnover %</div>
               </div>
-              <span className="text-good text-xs font-semibold font-data">Avg Attrition: 2.7%</span>
+              <span className="text-good text-xs font-semibold font-data">6-Month Trend</span>
             </div>
             <div className="w-full h-[220px] pt-2">
               <ResponsiveContainer width="100%" height="100%">

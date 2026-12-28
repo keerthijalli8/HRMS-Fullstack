@@ -79,7 +79,10 @@ def report(
 ):
     require_verified_tenant_context(db, user)
     ids = set(get_leave_accessible_employee_ids(db, user) or [])
-    emps = [e for e in db.scalars(select(Employee).where(Employee.id.in_(ids or [""]))).all()]
+    emps = [
+        e for e in db.scalars(select(Employee).where(Employee.id.in_(ids or [""]))).all()
+        if (e.role or "").strip().upper() != "SUPER_ADMIN"
+    ]
     if dept and dept != "All":
         emps = [e for e in emps if (e.department or "") == dept]
     if search:
@@ -119,7 +122,15 @@ def _employees(db: Session, user: CurrentUser, emps: dict[str, Employee], start:
             joiners_by_m[e.joining_date[:7]] += 1
         if e.last_working_date and str(e.last_working_date) >= six_months:
             exits_by_m[str(e.last_working_date)[:7]] += 1
-    months = sorted({(date.today().replace(day=1) - timedelta(days=31 * i)).strftime("%Y-%m") for i in range(6)})
+    _t = date.today()
+    months = []
+    for i in range(5, -1, -1):
+        _m = _t.month - i
+        _y = _t.year
+        while _m <= 0:
+            _m += 12
+            _y -= 1
+        months.append(f"{_y:04d}-{_m:02d}")
     exits = sum(exits_by_m.values())
     active = sum(1 for r in rows if r["status"] == "Active")
     return {
@@ -289,9 +300,10 @@ def _onboarding_exit(db: Session, user: CurrentUser, emps: dict[str, Employee], 
     rows = []
     for c in cands:
         try:
-            docs = json.loads(c.documents_json or "[]")
+            raw_docs = json.loads(c.documents_json or "[]")
         except (TypeError, ValueError):
-            docs = []
+            raw_docs = []
+        docs = list(raw_docs.values()) if isinstance(raw_docs, dict) else (raw_docs if isinstance(raw_docs, list) else [])
         verified = sum(1 for d in docs if isinstance(d, dict) and str(d.get("status", "")).lower() in {"verified", "approved"})
         rows.append({"id": c.id, "name": c.name, "type": "Onboarding", "stage": c.status, "docsVerified": f"{verified}/{len(docs)}",
                      "targetDate": c.joining_date or "--", "status": c.status})

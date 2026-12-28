@@ -21,12 +21,19 @@ import {
   Icon,
   Pagination,
 } from "../components/ui.jsx";
+import {
+  computeMonthTotals,
+  filterPayrollByMonth,
+  getAvailablePayrollMonths,
+  isPayrollProcessedStatus,
+  resolveActivePayrollMonth,
+} from "../utils/payrollMonth.js";
 
 // ============================================================
 // CONFIGURATION
 // ============================================================
 
-const MONTH = "November 2026";
+const MONTH = new Date().toLocaleString("en-US", { month: "long", year: "numeric" });
 const PAYROLL_DAYS = 30;
 const PAGE_SIZE = 5;
 
@@ -1547,16 +1554,20 @@ const workflowStages = [
 function PayrollProcessingPanel({
   runStage,
   payrollList,
-  onAdvance,
+  selectedMonth,
   onSelectKpi,
   activePayrollKpi = "All",
   focusSignoff = false,
 }) {
-  const progress = Math.round((runStage / 6) * 100);
+  const activeMonthLabel = selectedMonth || payrollList[0]?.month || MONTH;
+  const activeRecord = payrollList[0] || null;
+  const isPaid = activeRecord && ["Disbursed", "Paid"].includes(activeRecord.status);
+  const derivedStage = isPaid ? 6 : activeRecord ? Math.max(runStage, 4) : 0;
+  const progress = Math.round((derivedStage / 6) * 100);
   const totalEmployees = payrollList.length;
 
   const disbursedEmployees = payrollList.filter(
-    (employee) => employee.status === "Disbursed"
+    (employee) => ["Disbursed", "Paid"].includes(employee.status)
   ).length;
 
   const pendingEmployees = totalEmployees - disbursedEmployees;
@@ -1600,22 +1611,22 @@ function PayrollProcessingPanel({
     >
       <SectionHeading
         title="Monthly Payroll Processing"
-        subtitle={`${MONTH} Payroll Run`}
+        subtitle={`${activeMonthLabel} Payroll Run`}
         action={
           <span
             style={{
               padding: "9px 17px",
               borderRadius: 25,
-              background: "color-mix(in srgb, var(--accent) 14%, transparent)",
-              color: COLORS.accent,
-              border: "1px solid color-mix(in srgb, var(--accent) 40%, transparent)",
+              background: isPaid
+                ? "color-mix(in srgb, var(--good, #10b981) 14%, transparent)"
+                : "color-mix(in srgb, var(--accent) 14%, transparent)",
+              color: isPaid ? COLORS.good : COLORS.accent,
+              border: `1px solid ${isPaid ? "color-mix(in srgb, var(--good, #10b981) 40%, transparent)" : "color-mix(in srgb, var(--accent) 40%, transparent)"}`,
               fontSize: 12,
               fontWeight: 700,
             }}
           >
-            {runStage >= 6
-              ? "Workflow Completed (Demo)"
-              : "Payroll In Progress"}
+            {activeRecord ? activeRecord.status : "No Payslip Generated"}
           </span>
         }
       />
@@ -1761,19 +1772,8 @@ function PayrollProcessingPanel({
               );
             })}
 
-            <button
-              type="button"
-              className="btn mt-4"
-              onClick={onAdvance}
-              disabled={runStage >= 6}
-            >
-              {runStage >= 6
-                ? "Workflow Complete"
-                : "Advance Demo Workflow"}
-            </button>
-
-            <p className="text-xs text-muted mt-3">
-              Demo workflow only. No actual salary transfer occurs.
+            <p className="text-xs text-muted mt-4">
+              Payroll stage is synced from HR payroll run status for <strong>{activeMonthLabel}</strong>.
             </p>
           </div>
         </div>
@@ -2045,34 +2045,24 @@ export default function PayrollPage({
     ["settlement", "Full & Final Settlement"],
   ];
 
-  const totals = useMemo(() => {
-    return payrollList.reduce(
-      (acc, employee) => {
-        acc.gross += employee.totalEarnings;
-        acc.deductions += employee.totalDeductions;
-        acc.net += employee.net;
-        acc.epf += employee.epf;
-        acc.pt += employee.pt;
-        acc.tds += employee.tds;
-        acc.lop += employee.leaveDeduction;
-        acc.bonus += employee.bonus;
-        return acc;
-      },
-      {
-        gross: 0,
-        deductions: 0,
-        net: 0,
-        epf: 0,
-        pt: 0,
-        tds: 0,
-        lop: 0,
-        bonus: 0,
-      }
-    );
-  }, [payrollList]);
+  const [selectedPayMonth, setSelectedPayMonth] = useState("");
+  const availableMonths = useMemo(() => getAvailablePayrollMonths(payrollList), [payrollList]);
 
-  const processedCount = payrollList.filter(
-    (employee) => employee.status === "Disbursed"
+  const activeMonth = useMemo(
+    () => resolveActivePayrollMonth(selectedPayMonth, availableMonths, MONTH),
+    [selectedPayMonth, availableMonths]
+  );
+
+  // BUG-017: Totals and processing summary reflect ONLY the single selected payroll month
+  const selectedMonthList = useMemo(
+    () => filterPayrollByMonth(payrollList, activeMonth),
+    [payrollList, activeMonth]
+  );
+
+  const totals = useMemo(() => computeMonthTotals(selectedMonthList), [selectedMonthList]);
+
+  const processedCount = selectedMonthList.filter((employee) =>
+    isPayrollProcessedStatus(employee.status)
   ).length;
 
   const filtered = useMemo(() => {
@@ -2101,7 +2091,7 @@ export default function PayrollPage({
         case "Net Payable":
           return employee.net > 0;
         case "Employees Processed":
-          return employee.status === "Disbursed";
+          return isPayrollProcessedStatus(employee.status);
         case "Total Bonus":
           return employee.bonus > 0;
         default:
@@ -2109,7 +2099,7 @@ export default function PayrollPage({
       }
     };
 
-    return payrollList.filter((employee) =>
+    return selectedMonthList.filter((employee) =>
       matchesKpi(employee) &&
       (deptFilter === "All" ||
         sameDepartment(employee.department, deptFilter)) &&
@@ -2117,7 +2107,7 @@ export default function PayrollPage({
         employee.id.toLowerCase().includes(query) ||
         employee.role.toLowerCase().includes(query))
     );
-  }, [payrollList, search, deptFilter, activePayrollKpi]);
+  }, [selectedMonthList, search, deptFilter, activePayrollKpi]);
 
   const paginated = filtered.slice(
     (currentPage - 1) * PAGE_SIZE,
@@ -2128,7 +2118,7 @@ export default function PayrollPage({
     .trim()
     .toLowerCase();
 
-  const settlementEmployee = payrollList[0];
+  const settlementEmployee = selectedMonthList[0] || payrollList[0];
   const settlementName = settlementEmployee?.name || myName;
   const settlementDepartment = settlementEmployee?.department || myDepartment || "—";
   const settlementDesignation = settlementEmployee?.designation || myDesignation;
@@ -2137,7 +2127,7 @@ export default function PayrollPage({
   const settlementMatchedEmployee =
     !settlementQuery ||
     [myName, myEmployeeId].some((value) => String(value || "").toLowerCase().includes(settlementQuery));
-  const latestMonth = payrollList[0]?.month || new Date().toLocaleString("en-IN", { month: "long", year: "numeric" });
+  const latestMonth = activeMonth;
 
   // ==========================================================
   // CREATE SALARY STRUCTURE
@@ -2190,27 +2180,6 @@ export default function PayrollPage({
 
     show?.(`Grade ${id} created successfully.`);
     setNewStructure({ ...emptyStructure });
-  };
-
-  // ==========================================================
-  // ADVANCE WORKFLOW
-  // ==========================================================
-
-  const handleAdvanceRun = () => {
-    if (runStage >= 6) {
-      show?.("Demo payroll workflow completed.");
-      return;
-    }
-
-    const next = runStage + 1;
-    setRunStage(next);
-
-    logAction?.(
-      `Advanced demo payroll to Stage ${next}`,
-      "Payroll Management"
-    );
-
-    show?.(`Demo payroll advanced to Stage ${next}.`);
   };
 
   // ==========================================================
@@ -2290,7 +2259,7 @@ export default function PayrollPage({
     {
       id: "processing",
       label: "Payroll Processing",
-      value: payrollList[0]?.status || "—",
+      value: selectedMonthList[0]?.status || "—",
       fullValue: `${latestMonth} Salary`,
       description: `${money(totals.lop, 0)} loss of pay`,
       accent: COLORS.warn,
@@ -2300,7 +2269,7 @@ export default function PayrollPage({
       label: "Monthly Payroll",
       value: compactMoney(totals.gross),
       fullValue: `${money(totals.gross, 0)} Monthly Gross`,
-      description: `${payrollList.length} payslip${payrollList.length === 1 ? "" : "s"} • ${myName}`,
+      description: `${latestMonth} • ${myName}`,
       accent: COLORS.good,
     },
     {
@@ -2344,33 +2313,56 @@ export default function PayrollPage({
 
   return (
     <>
-      {/* NAVIGATION TABS */}
+      {/* NAVIGATION TABS & MONTH SELECTOR */}
 
       <div
-        className="tabs sub w flex items-center gap-2 overflow-x-auto max-w-full p-1.5 rounded-full bg-surface2/60 border border-line"
+        className="flex flex-wrap items-center justify-between gap-2 max-w-full"
         style={{ gridColumn: "1 / -1", minWidth: 0 }}
       >
-        {submenus.map(([id, label]) => {
-          const isSelected = activeSubmenu === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              className={`tab px-4 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all duration-150 ${
-                isSelected
-                  ? "bg-accent text-on-accent shadow-sm font-bold"
-                  : "text-muted hover:text-ink hover:bg-surface2"
-              }`}
-              aria-pressed={isSelected}
-              onClick={() => {
-                setActiveSubmenu(id);
-                setActivePayrollKpi(label);
+        <div className="tabs sub w flex items-center gap-2 overflow-x-auto max-w-full p-1.5 rounded-full bg-surface2/60 border border-line">
+          {submenus.map(([id, label]) => {
+            const isSelected = activeSubmenu === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                className={`tab px-4 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all duration-150 ${
+                  isSelected
+                    ? "bg-accent text-on-accent shadow-sm font-bold"
+                    : "text-muted hover:text-ink hover:bg-surface2"
+                }`}
+                aria-pressed={isSelected}
+                onClick={() => {
+                  setActiveSubmenu(id);
+                  setActivePayrollKpi(label);
+                }}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+
+        {availableMonths.length > 0 && (
+          <label className="flex items-center gap-2 text-xs text-muted whitespace-nowrap">
+            <span className="font-semibold">Payroll Month:</span>
+            <select
+              aria-label="Payroll Month"
+              value={activeMonth}
+              onChange={(event) => {
+                setSelectedPayMonth(event.target.value);
+                setCurrentPage(1);
               }}
+              className="inp text-xs px-3 py-1.5 rounded-lg border border-line bg-surface2 text-ink font-semibold"
             >
-              {label}
-            </button>
-          );
-        })}
+              {availableMonths.map((monthLabel) => (
+                <option key={monthLabel} value={monthLabel}>
+                  {monthLabel}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
 
       {/* SIX KPI CARDS - ONE ROW */}
@@ -2429,8 +2421,8 @@ export default function PayrollPage({
       {["overview", "processing"].includes(activeSubmenu) && (
         <PayrollProcessingPanel
           runStage={runStage}
-          payrollList={payrollList}
-          onAdvance={handleAdvanceRun}
+          payrollList={selectedMonthList}
+          selectedMonth={activeMonth}
           onSelectKpi={selectProcessingKpi}
           activePayrollKpi={activePayrollKpi}
           focusSignoff={focusSignoff}

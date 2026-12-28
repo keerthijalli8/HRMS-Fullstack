@@ -81,7 +81,7 @@ export function EmployeeManagement({ onTriggerToast }) {
     status: "Active",
     manager: "",
     managerId: "",
-    password: "Employee@123"
+    password: ""
   });
 
   useEffect(() => {
@@ -153,7 +153,7 @@ export function EmployeeManagement({ onTriggerToast }) {
       status: "Active",
       manager: "",
     managerId: "",
-      password: "Employee@123"
+      password: ""
     });
     setIsModalOpen(true);
   };
@@ -171,7 +171,13 @@ export function EmployeeManagement({ onTriggerToast }) {
     const token = getStoredToken();
     if (token && !token.startsWith('hrms-test-only:')) {
       try {
-        const initialPassword = (formData.password || "").trim() || "Employee@123";
+        const generateTempPassword = () => {
+          const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*';
+          const arr = new Uint32Array(14);
+          window.crypto.getRandomValues(arr);
+          return Array.from(arr, (n) => chars[n % chars.length]).join('');
+        };
+        const initialPassword = (formData.password || "").trim() || generateTempPassword();
         const cleanEmail = formData.email.trim().toLowerCase();
         const createRes = await apiClient.post('/v1/employees', {
           id: formData.id.trim().toUpperCase(),

@@ -186,10 +186,11 @@ export const OnboardingView = ({ onTriggerToast }) => {
         } catch (e) {}
       }
 
-      if (list.length === 0 && onbRows.length > 0) {
-        list = onbRows.map((row) => ({
+      if (onbRows.length > 0) {
+        const mappedOnb = onbRows.map((row) => ({
           id: row?.offer?.candidateId || row.id,
           onboardingId: row.id,
+          onboardingToken: row.onboardingToken || '',
           employeeId: row?.offer?.employeeId || '',
           name: row.name,
           email: row.email,
@@ -199,6 +200,29 @@ export const OnboardingView = ({ onTriggerToast }) => {
           isOfferAccepted: String(row.status || '').toLowerCase().includes('accepted'),
           documents: normalizeDocCollection(row.documents).filter(isRealUploadedDoc),
         }));
+        if (list.length === 0) {
+          list = mappedOnb;
+        } else {
+          // BUG-020: Append any backend onboarding candidates missing from shared state list
+          const existingKeys = new Set();
+          for (const item of list) {
+            if (item?.id) existingKeys.add(String(item.id).trim().toLowerCase());
+            if (item?.onboardingId) existingKeys.add(String(item.onboardingId).trim().toLowerCase());
+            if (item?.email) existingKeys.add(`email:${String(item.email).trim().toLowerCase()}`);
+          }
+          for (const onbItem of mappedOnb) {
+            const matchesExisting =
+              (onbItem.id && existingKeys.has(String(onbItem.id).trim().toLowerCase())) ||
+              (onbItem.onboardingId && existingKeys.has(String(onbItem.onboardingId).trim().toLowerCase())) ||
+              (onbItem.email && existingKeys.has(`email:${String(onbItem.email).trim().toLowerCase()}`));
+            if (!matchesExisting) {
+              list = [...list, onbItem];
+              if (onbItem.id) existingKeys.add(String(onbItem.id).trim().toLowerCase());
+              if (onbItem.onboardingId) existingKeys.add(String(onbItem.onboardingId).trim().toLowerCase());
+              if (onbItem.email) existingKeys.add(`email:${String(onbItem.email).trim().toLowerCase()}`);
+            }
+          }
+        }
       }
 
       if (list.length === 0 && !hasBackendSession()) {
@@ -274,16 +298,25 @@ export const OnboardingView = ({ onTriggerToast }) => {
         if (isDemoFallback) {
           docs = stateDocs;
         } else {
+          // BUG-018: Preserve finalized approval/rejection status instead of letting stale Pending overwrite it
+          const isFinalDocStatus = (st) => {
+            const norm = String(st || '').trim().toLowerCase();
+            return norm === 'approved' || norm === 'verified' || norm === 'rejected';
+          };
           const docMap = new Map();
           for (const d of [...stateDocs, ...onbDocs, ...matchedEmpDocs]) {
             if (!isRealUploadedDoc(d)) continue;
             const dedupeKey = String(d.key || d.documentId || d.id || d.fileName || '').trim();
             if (!dedupeKey) continue;
             const prev = docMap.get(dedupeKey);
+            const nextStatus =
+              prev && isFinalDocStatus(prev.status) && !isFinalDocStatus(d.status)
+                ? prev.status
+                : d.status || prev?.status || 'Pending';
             docMap.set(dedupeKey, {
               ...(prev || {}),
               ...d,
-              status: d.status || prev?.status || 'Pending',
+              status: nextStatus,
               isRealUpload: true,
               fileName: String(d.fileName || d.label || 'document').replace(/^sample_/i, ''),
             });
@@ -296,6 +329,7 @@ export const OnboardingView = ({ onTriggerToast }) => {
         return {
           ...cand,
           onboardingId: cand.onboardingId || matchingOnb?.id,
+          onboardingToken: cand.onboardingToken || matchingOnb?.onboardingToken || '',
           email: cand.email || matchingOnb?.email || DEFAULT_EMAIL,
           phone: cand.phone || DEFAULT_PHONE,
           address: cand.address || DEFAULT_CANDIDATE_ADDRESS,
@@ -303,7 +337,7 @@ export const OnboardingView = ({ onTriggerToast }) => {
           progress,
           isAllApproved,
           employeeId: matchedEmployees[0]?.id || cand.employeeId || cand.id || `EMP2026${101 + idx}`,
-          annualCTC: cand.annualCTC || '4,50,000',
+          annualCTC: cand.annualCTC || '',
           role: cand.role || matchingOnb?.role || 'Associate Software Engineer',
           dept: cand.dept || matchingOnb?.department || 'Engineering',
           isAppointmentReleased: isAllApproved ? (cand.isAppointmentReleased ?? false) : false,
@@ -356,13 +390,25 @@ export const OnboardingView = ({ onTriggerToast }) => {
     localStorage.setItem('hrms_registered_users', JSON.stringify(updatedList));
     if (hasBackendSession()) {
       apiClient.put('/state/hrms_registered_users', { value: updatedList }).catch(reportSaveError('Onboarding record'));
-      const linkedDocId = updatedDocs[docIndex]?.documentId;
+      const updatedDoc = updatedDocs[docIndex];
+      const linkedDocId = updatedDoc?.documentId;
       if (linkedDocId) {
         apiClient
           .patch(`/v1/documents/${encodeURIComponent(linkedDocId)}`, {
             status: newStatus === 'Approved' ? 'Verified' : newStatus,
           })
           .catch(reportSaveError('Document status'));
+      }
+      // BUG-018: Persist document verification decision to OnboardingCandidate record in backend DB
+      if (selectedCandidate.onboardingId && updatedDoc) {
+        const docKey = String(updatedDoc.key || updatedDoc.id || `doc_${docIndex}`);
+        apiClient
+          .patch(`/v1/onboarding/candidates/${encodeURIComponent(selectedCandidate.onboardingId)}`, {
+            documents: {
+              [docKey]: { ...updatedDoc, key: docKey, status: newStatus },
+            },
+          })
+          .catch(reportSaveError('Onboarding document status'));
       }
     }
 
@@ -550,7 +596,12 @@ export const OnboardingView = ({ onTriggerToast }) => {
                   <div className="flex flex-wrap items-center xl:justify-end gap-2">
                     <SecondaryButton
                       onClick={async () => {
-                        const link = `${window.location.origin}/onboarding/upload?id=${encodeURIComponent(item.onboardingId || item.id)}`;
+                        const lookupId = item.onboardingId || item.id;
+                        const params = new URLSearchParams({ id: lookupId });
+                        if (item.onboardingToken) {
+                          params.set('token', item.onboardingToken);
+                        }
+                        const link = `${window.location.origin}/onboarding/upload?${params.toString()}`;
                         try { await navigator.clipboard.writeText(link); } catch {}
                         onTriggerToast?.(`Copied KYC upload link for ${item.name}: ${link}`);
                       }}

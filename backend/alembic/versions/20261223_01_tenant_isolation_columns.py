@@ -1,7 +1,7 @@
 """Add nullable tenant_id columns and indexes for multi-tenant isolation.
 
 Revision ID: 20261223_01
-Revises: 20261221_01
+Revises: 20261221_01_leave_reviewed_at
 Create Date: 2026-12-23
 """
 
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 
 
 revision = "20261223_01"
-down_revision = "20261221_01"
+down_revision = "20261221_01_leave_reviewed_at"
 branch_labels = None
 depends_on = None
 

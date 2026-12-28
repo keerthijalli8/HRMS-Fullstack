@@ -56,6 +56,15 @@ export default function Reports({
     color: r.pct > 50 ? 'var(--good)' : r.pct > 15 ? 'var(--accent)' : 'var(--warn)',
   }));
 
+  // BUG-032: Apply selected dateRange filter to attendance trend data
+  const allTrend = reportData?.attendanceTrend || [];
+  const filteredTrend =
+    dateRange === 'last-month'
+      ? allTrend.slice(-2, -1)
+      : dateRange === 'q3'
+        ? allTrend.slice(-3)
+        : allTrend.slice(-1);
+
   return (
     <div className="standard-grid-2col w-full">
       {/* 1. Attendance Analytics Widget (grid-col-span-1) */}
@@ -80,7 +89,7 @@ export default function Reports({
               Monthly Attendance % Trend
             </span>
             <LineChart
-              data={(reportData?.attendanceTrend || []).map((d) => ({ day: d.month, rate: d.rate }))}
+              data={(filteredTrend.length ? filteredTrend : allTrend).map((d) => ({ day: d.month, rate: d.rate }))}
               height={140}
               yMin={backend ? 0 : 90}
               yMax={100}

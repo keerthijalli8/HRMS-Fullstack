@@ -37,7 +37,9 @@ export const CandidateVerificationModal = ({
   const isHR = !currentUser || role.includes('hr') || role.includes('admin') || role.includes('lead') || role.includes('manager');
 
   const candId = localCandidate.id || localCandidate.employeeId;
-  const documents = localCandidate.onboarding?.documents || [];
+  const documents = Array.isArray(localCandidate.onboarding?.documents)
+    ? localCandidate.onboarding.documents
+    : (Array.isArray(localCandidate.documents) ? localCandidate.documents : []);
   
   const pendingOrRejectedDocs = documents.filter(d => (d.status || '').toLowerCase() !== 'approved');
 
@@ -509,8 +511,10 @@ export const CandidateVerificationModal = ({
                 <tbody className="divide-y divide-dashed divide-line bg-surface">
                   {pendingOrRejectedDocs.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="py-10 text-center text-good font-semibold">
-                        All documents for {localCandidate.name} have been approved and archived to the Document Repository!
+                      <td colSpan={5} className={`py-10 text-center font-semibold ${documents.length === 0 ? 'text-muted' : 'text-good'}`}>
+                        {documents.length === 0
+                          ? `No documents have been uploaded yet for ${localCandidate.name}.`
+                          : `All documents for ${localCandidate.name} have been approved and archived to the Document Repository!`}
                       </td>
                     </tr>
                   ) : (

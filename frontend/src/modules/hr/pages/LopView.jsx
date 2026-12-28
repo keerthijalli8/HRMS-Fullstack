@@ -7,6 +7,7 @@ import { PendingApprovalsList } from '../components/lop/PendingApprovalsList.jsx
 import { LopHistoryTable } from '../components/lop/LopHistoryTable.jsx';
 import { LopReports } from '../components/lop/LopReports.jsx';
 import { getPendingLopCount, subscribeLop, syncLopFromApi } from '../services/lopService.js';
+import { syncEmployeesFromApi } from '../services/employeeStore.js';
 import { currentPayMonth } from '../../../shared/payMonths.js';
 
 export const LopView = ({ currentUser, onTriggerToast, setCurrentRoute }) => {
@@ -31,6 +32,7 @@ export const LopView = ({ currentUser, onTriggerToast, setCurrentRoute }) => {
       setPendingCount(getPendingLopCount());
     });
     syncLopFromApi().catch(() => {});
+    syncEmployeesFromApi().catch(() => {});
     return () => unsub();
   }, []);
 

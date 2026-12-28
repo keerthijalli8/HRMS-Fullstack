@@ -172,10 +172,10 @@ def test_session_listing_logout_and_password_change(sec_client):
     assert sess_res.status_code == 200
     assert sess_res.json()["count"] >= 1
 
-    # Logout revokes session and bumps token_version
+    # Full logout (allDevices=True) revokes sessions and bumps token_version (BUG-002 preserves other sessions when allDevices=False)
     out_res = client.post(
         "/api/v1/auth/logout",
-        json={"refreshToken": refresh_token},
+        json={"refreshToken": refresh_token, "allDevices": True},
         headers={"Authorization": f"Bearer {access_token}"},
     )
     assert out_res.status_code == 200

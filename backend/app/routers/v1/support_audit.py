@@ -29,8 +29,8 @@ class TicketCreate(BaseModel):
     assignedToId: str | None = None
     assignedTo: str | None = None
     category: str = "General"
-    subject: str = Field(..., min_length=2)
-    description: str = Field(..., min_length=2)
+    subject: str = Field(...)
+    description: str = Field(...)
     priority: str = "Normal"
 
 
@@ -148,6 +148,10 @@ def create_ticket(
     db: Session = Depends(get_db),
 ):
     emp = db.get(Employee, user.employee_id)
+    if len((payload.subject or "").strip()) < 2:
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Subject is required and must be at least 2 characters.")
+    if len((payload.description or "").strip()) < 2:
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Description is required and must be at least 2 characters.")
     actor_name = emp.name if emp else user.email
     role = (user.role or "").strip().upper()
     if role == "SUPER_ADMIN":

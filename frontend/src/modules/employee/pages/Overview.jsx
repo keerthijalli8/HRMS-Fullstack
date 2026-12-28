@@ -562,7 +562,7 @@ export function Overview() {
           </div>
 
           <div className="pt-2 border-t border-line/40 flex flex-wrap justify-between items-center gap-2 text-[11px] text-muted">
-            <span>Next accrual: 1 Dec 2026 (+1.5 EL)</span>
+            <span>Next accrual: 1 {new Date(new Date().getFullYear(), new Date().getMonth() + 1, 1).toLocaleString('en-US', { month: 'short', year: 'numeric' })} (+1.5 EL)</span>
             <button
               onClick={() => navigate('/employee/leave')}
               className="text-accent hover:underline font-semibold whitespace-nowrap"

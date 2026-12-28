@@ -31,9 +31,11 @@ export async function syncLopFromApi() {
       fromDate: r.fromDate,
       toDate: r.toDate,
       days: Number(r.days || 1),
+      lopDays: Number(r.days || r.lopDays || 1),
       lopType: r.lopType || "Full Day",
       reason: r.reason || "",
       deductionAmount: Number(r.deductionAmount || 0),
+      totalDeduction: Number(r.deductionAmount || r.totalDeduction || 0),
       status: r.status === "Pending" ? "Pending Approval" : r.status,
       approvedBy: r.reviewedBy || null,
       createdAt: r.createdAt,
@@ -250,9 +252,10 @@ export function subscribeLop(callback) {
  * Indian IT Standard: Monthly Basic / 30
  */
 export function calculateEmployeeDailyRate(employee) {
-  if (!employee) return 2000;
-  
-  let basic = 145000;
+  if (!employee) return 0;
+
+  // BUG-024: Do not invent a 145000 default salary when salary data is unavailable.
+  let basic = 0;
   if (employee?.salary) {
     const match = String(employee.salary).match(/₹?([\d.]+)\s*L/);
     if (match) {
@@ -522,15 +525,20 @@ export function createLopRecord(payload, currentUser) {
         payrollMonth: newRecord.payrollMonth,
         fromDate: newRecord.fromDate,
         toDate: newRecord.toDate,
-        days: Number(newRecord.days || 1),
+        days: Number(newRecord.lopDays ?? newRecord.days ?? 1),
         lopType: newRecord.lopType,
         reason: newRecord.reason,
-        deductionAmount: Number(newRecord.deductionAmount || 0),
+        deductionAmount: Number(newRecord.totalDeduction ?? newRecord.deductionAmount ?? 0),
       })
       .then((res) => {
         if (res?.id) {
           saveLopRecords(loadLopRecords().map((item) => (item.id === newRecord.id ? { ...item, id: res.id } : item)));
+          // SEC-06: Persist admin direct approval to backend instead of leaving server status Pending.
+          if (isDirectApproval) {
+            return apiClient.patch(`/v1/payroll/lop/${res.id}`, { status: "Approved" }).catch(reportSaveError('Loss of pay approval'));
+          }
         }
+        return undefined;
       })
       .catch(reportSaveError('Loss of pay record'));
   }

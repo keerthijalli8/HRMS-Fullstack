@@ -1,5 +1,6 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Icon } from "../Icon.jsx";
+import { apiClient, hasBackendSession } from "../../../../api/index.js";
 import {
   DEPARTMENTS,
   EMPLOYMENT_STATUSES
@@ -172,8 +173,39 @@ export const ReportFilterBar = ({
   onChangeFilter,
   onGenerateReport,
   onResetFilters,
-  isGenerating = false
+  isGenerating = false,
+  departments: propDepartments = null,
 }) => {
+  const [dynamicDepartments, setDynamicDepartments] = useState([]);
+
+  useEffect(() => {
+    if (Array.isArray(propDepartments) && propDepartments.length > 0) return undefined;
+    if (!hasBackendSession()) return undefined;
+    let active = true;
+    apiClient
+      .get("/v1/departments")
+      .then((res) => {
+        if (!active) return;
+        const rows = Array.isArray(res?.data) ? res.data : [];
+        const names = Array.from(
+          new Set(rows.map((d) => String(d?.name || "").trim()).filter(Boolean))
+        ).sort((a, b) => a.localeCompare(b));
+        setDynamicDepartments(names);
+      })
+      .catch(() => {
+        if (active) setDynamicDepartments([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [propDepartments]);
+
+  const departmentOptions =
+    Array.isArray(propDepartments) && propDepartments.length > 0
+      ? propDepartments
+      : hasBackendSession()
+      ? dynamicDepartments
+      : DEPARTMENTS;
 
   const activateCustomDate = () => {
     if (filters.datePreset !== "custom") {
@@ -242,7 +274,7 @@ export const ReportFilterBar = ({
           >
             <option value="All">All Departments</option>
 
-            {DEPARTMENTS.map(dept => (
+            {departmentOptions.map(dept => (
               <option key={dept} value={dept}>
                 {dept}
               </option>

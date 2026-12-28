@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Icon } from '../Icon.jsx';
 import { formatINR } from '../../utils/renderValue.js';
-import { BONUS_APPROVAL_LIMIT, createBonus, saveDraft, clearDraft } from '../../services/bonusService.js';
+import { BONUS_APPROVAL_LIMIT, createBonusAsync, saveDraft, clearDraft } from '../../services/bonusService.js';
 import { loadAllEmployees } from '../../services/teamService.js';
 import { currentPayMonth } from '../../../../shared/payMonths.js';
 
@@ -47,7 +47,7 @@ export const BonusReview = ({
   };
 
   // Handle final submission
-  const handleFinalConfirm = () => {
+  const handleFinalConfirm = async () => {
     setPasscodeError("");
 
     // If second approval is required, check passcode
@@ -60,7 +60,7 @@ export const BonusReview = ({
 
     setIsSubmitting(true);
     try {
-      const created = createBonus(
+      const created = await createBonusAsync(
         {
           ...bonusConfig,
           status: "Approved"

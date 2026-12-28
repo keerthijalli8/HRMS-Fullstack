@@ -7,8 +7,8 @@ import { formatDelta, deltaClass } from '../utils/format.js';
 export const KPITile = ({ metric, label, icon, trend, unit, isWarn = false, hideSuffix = false, onClick }) => {
   let trendElement = null;
   if (trend) {
-    // Check if trend starts with a +/- delta (e.g. "+4.2%", "-1.2%", "+8.4%")
-    const deltaMatch = String(trend).match(/^([+-−]\d+(?:\.\d+)?%?)(.*)$/);
+    // Only treat as a percentage delta when the leading number actually includes '%' (BUG-035)
+    const deltaMatch = String(trend).match(/^([+-−]\d+(?:\.\d+)?%)(.*)$/);
     if (deltaMatch) {
       const deltaVal = deltaMatch[1];
       const rest = deltaMatch[2];

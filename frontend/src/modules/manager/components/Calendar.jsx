@@ -342,7 +342,7 @@ export default function Calendar({
               style={{
                 borderColor: isToday ? 'var(--accent)' : undefined,
               }}
-              aria-label={`November ${dayItem.day}, 2026`}
+              aria-label={`${new Date().toLocaleString('en-US', { month: 'long' })} ${dayItem.day}, ${new Date().getFullYear()}`}
             >
               {/* Day Number and Holiday indicator */}
               <div className="flex items-center justify-between w-full">
@@ -427,7 +427,7 @@ export default function Calendar({
           {/* Day Title Bar */}
           <div className="flex items-center justify-between pb-2 border-b border-line/40">
             <span className="text-[13.5px] font-bold text-ink flex items-center gap-2">
-              <span>{activeDayData.day} November 2026 ({activeDayData.weekday})</span>
+              <span>{activeDayData.day} {new Date().toLocaleString('en-US', { month: 'long', year: 'numeric' })} ({activeDayData.weekday})</span>
               {activeDayData.isToday && (
                 <span className="text-[10px] px-2 py-0.5 rounded-full font-bold uppercase bg-accent text-on-accent">
                   Today

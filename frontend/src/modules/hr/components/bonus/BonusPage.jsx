@@ -7,6 +7,7 @@ import { BonusReview } from './BonusReview.jsx';
 import { BonusHistoryTable } from './BonusHistoryTable.jsx';
 import {
   getBonuses,
+  syncBonusesFromApi,
   subscribeBonuses,
   getDraft,
   clearDraft,
@@ -59,8 +60,11 @@ export const BonusPage = ({
   // Bonuses list from storage
   const [bonusesList, setBonusesList] = useState(() => getBonuses());
 
-  // Subscribe to bonus updates
+  // Subscribe to bonus updates & sync from backend API on mount (BUG-014)
   useEffect(() => {
+    syncBonusesFromApi().catch((err) => {
+      console.warn("[BonusPage] Failed to sync bonuses from API:", err);
+    });
     const unsub = subscribeBonuses(() => {
       setBonusesList(getBonuses());
     });

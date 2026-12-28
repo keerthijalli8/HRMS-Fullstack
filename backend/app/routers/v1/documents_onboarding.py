@@ -22,6 +22,7 @@ from app.core.security import (
     HR_ROLES,
     authenticate,
     get_leave_accessible_employee_ids,
+    issue_onboarding_token,
     require_hr,
     require_verified_tenant_context,
     verify_onboarding_token,
@@ -341,6 +342,7 @@ def _serialize_candidate(c: OnboardingCandidate) -> dict[str, Any]:
         "joiningDate": c.joining_date,
         "documents": json.loads(c.documents_json or "{}"),
         "offer": json.loads(c.offer_json or "{}"),
+        "onboardingToken": issue_onboarding_token(c.id, c.email),
         "createdAt": c.created_at,
     }
 

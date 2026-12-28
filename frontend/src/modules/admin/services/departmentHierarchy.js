@@ -491,6 +491,7 @@ export async function saveDepartment(department) {
         ? await apiClient.patch(`/v1/departments/${encodeURIComponent(department.id)}`, {
             name: department.name,
             headName: department.headName || department.managerName || undefined,
+            location: department.location || undefined,
             description: department.description,
             status: department.status || "Active",
             managerId: department.managerId || undefined,
@@ -499,6 +500,7 @@ export async function saveDepartment(department) {
             name: department.name,
             code,
             headName: department.headName || department.managerName || undefined,
+            location: department.location || undefined,
             description: department.description || undefined,
             status: department.status || "Active",
             managerId: department.managerId || undefined,

@@ -10,9 +10,12 @@ import { NotificationsMenu } from './NotificationsMenu';
 import { AttendanceTracker } from './AttendanceTracker';
 import { DashboardSwitcher } from '../../../../components/DashboardSwitcher.jsx';
 
-const PAGE_TITLES = Object.fromEntries(
-  NAV_STRUCTURE.map((item) => [item.id, item.label])
-);
+const PAGE_TITLES = {
+  ...Object.fromEntries(NAV_STRUCTURE.map((item) => [item.id, item.label])),
+  'holiday-calendar': 'Holiday Calendar',
+  holidays: 'Holiday Calendar',
+  calendar: 'Holiday Calendar',
+};
 
 export function Header({ navOpen = false, onOpenNav, hamburgerRef }) {
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);

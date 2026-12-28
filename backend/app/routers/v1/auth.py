@@ -294,28 +294,26 @@ def logout_session(
 ):
     """Revoke server-side session(s) and invalidate active access tokens."""
     now_utc = datetime.now(timezone.utc)
-    if payload and payload.refreshToken and not payload.allDevices:
-        try:
-            decoded = jwt.decode(
-                payload.refreshToken.strip(),
-                settings.jwt_secret,
-                algorithms=[settings.jwt_algorithm],
-            )
-            jti = decoded.get("jti")
-            if jti:
-                sess = db.scalars(
-                    select(UserSession).where(
-                        UserSession.refresh_token_jti == jti,
-                        UserSession.employee_id == user.employee_id,
-                    )
-                ).first()
-                if sess and sess.revoked_at is None:
-                    sess.revoked_at = now_utc
-        except jwt.PyJWTError:
-            pass
-        emp = db.get(Employee, user.employee_id)
-        if emp:
-            emp.token_version = int(getattr(emp, "token_version", 0) or 0) + 1
+    if payload and not payload.allDevices:
+        if payload.refreshToken:
+            try:
+                decoded = jwt.decode(
+                    payload.refreshToken.strip(),
+                    settings.jwt_secret,
+                    algorithms=[settings.jwt_algorithm],
+                )
+                jti = decoded.get("jti")
+                if jti:
+                    sess = db.scalars(
+                        select(UserSession).where(
+                            UserSession.refresh_token_jti == jti,
+                            UserSession.employee_id == user.employee_id,
+                        )
+                    ).first()
+                    if sess and sess.revoked_at is None:
+                        sess.revoked_at = now_utc
+            except jwt.PyJWTError:
+                pass
     else:
         revoke_employee_sessions(db, user.employee_id, bump_token_version=True)
     db.commit()

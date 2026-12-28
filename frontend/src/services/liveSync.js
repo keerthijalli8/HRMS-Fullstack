@@ -387,6 +387,24 @@ export function startLiveSync() {
     }
   });
 
+  // BUG-001: Close EventSource on pagehide so BFCache never exhausts Chrome's 6-connection/origin limit
+  window.addEventListener('pagehide', () => {
+    if (eventSource) {
+      eventSource.close();
+      eventSource = null;
+      sseStatus = 'idle';
+    }
+  });
+  window.addEventListener('pageshow', (evt) => {
+    if (evt.persisted && hasRealBackendSession() && !eventSource) {
+      try {
+        pollServerRevision(true);
+      } catch {
+        // Ignore reconnect error
+      }
+    }
+  });
+
   window.addEventListener('storage', (evt) => {
     if (evt.key === 'hrms_face_jwt') {
       if (hasRealBackendSession()) {

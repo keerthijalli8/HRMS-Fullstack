@@ -555,10 +555,11 @@ export const CustomReportBuilder = ({ currentUser, onTriggerToast }) => {
                       }
 
                       if (key === "status") {
+                        const statusText = String(val || "Active");
                         return (
                           <td key={key} className="p-2.5 whitespace-nowrap">
-                            <StatusPill status={val.includes("Active") ? "active" : val.includes("Leave") ? "warning" : val.includes("Probation") ? "pending" : "danger"}>
-                              {val}
+                            <StatusPill status={statusText.includes("Active") ? "active" : statusText.includes("Leave") ? "warning" : statusText.includes("Probation") ? "pending" : "danger"}>
+                              {statusText}
                             </StatusPill>
                           </td>
                         );
@@ -567,9 +568,13 @@ export const CustomReportBuilder = ({ currentUser, onTriggerToast }) => {
                       if (key === "attendanceRate") {
                         return (
                           <td key={key} className="p-2.5 whitespace-nowrap">
-                            <span className={`font-bold ${val >= 95 ? 'text-good' : val >= 90 ? 'text-warn' : 'text-bad'}`}>
-                              {val}%
-                            </span>
+                            {val != null && !Number.isNaN(Number(val)) ? (
+                              <span className={`font-bold ${val >= 95 ? 'text-good' : val >= 90 ? 'text-warn' : 'text-bad'}`}>
+                                {val}%
+                              </span>
+                            ) : (
+                              <span className="text-muted">-</span>
+                            )}
                           </td>
                         );
                       }
@@ -577,9 +582,13 @@ export const CustomReportBuilder = ({ currentUser, onTriggerToast }) => {
                       if (key === "performanceScore") {
                         return (
                           <td key={key} className="p-2.5 whitespace-nowrap">
-                            <span className="px-2 py-0.5 rounded bg-accent/10 text-accent font-bold">
-                              ★ {val}
-                            </span>
+                            {val != null && !Number.isNaN(Number(val)) ? (
+                              <span className="px-2 py-0.5 rounded bg-accent/10 text-accent font-bold">
+                                ★ {val}
+                              </span>
+                            ) : (
+                              <span className="text-muted">-</span>
+                            )}
                           </td>
                         );
                       }

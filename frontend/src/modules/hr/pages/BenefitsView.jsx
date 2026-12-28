@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Icon } from '../components/Icon.jsx';
+import { syncEmployeesFromApi } from '../services/employeeStore.js';
 import { Avatar } from '../components/Avatar.jsx';
 
 import { formatCurrency } from '../utils/format.js';
@@ -192,6 +193,8 @@ export const BenefitsView = ({ currentUser, onTriggerToast, setCurrentRoute, onN
 
   useEffect(() => {
     syncBenefitsFromApi(companyId).catch(() => {});
+    // SEC-08: Ensure Benefits/Bonus page always loads fresh employee data independently.
+    syncEmployeesFromApi().catch(() => {});
     const unsub = subscribeBonuses(() => {
       setBonusesList(getBonuses());
       setBonusStats(getBonusSummaryStats());

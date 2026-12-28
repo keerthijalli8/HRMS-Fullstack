@@ -5,6 +5,7 @@
  */
 
 import { currentPayMonth, payMonths } from '../../../shared/payMonths.js';
+import { apiClient, hasBackendSession } from '../../../api/index.js';
 import { loadAllEmployees } from './teamService.js';
 import { isHRorAdmin } from './teamService.js';
 
@@ -80,6 +81,115 @@ export function getBonusDetail(id) {
   return list.find(b => b.id === id) || null;
 }
 
+// ------------------- BACKEND API SYNC (BUG-014) -------------------
+
+export async function syncBonusesFromApi(payCycle = null) {
+  if (!hasBackendSession()) return getBonuses();
+  const query = payCycle ? `?payCycle=${encodeURIComponent(payCycle)}` : "";
+  const res = await apiClient.get(`/v1/payroll/bonuses${query}`);
+  const rows = Array.isArray(res?.data) ? res.data : [];
+  try {
+    localStorage.setItem(BONUSES_STORAGE_KEY, JSON.stringify(rows));
+  } catch (e) {}
+  notifyBonusStoreUpdated();
+  return rows;
+}
+
+export async function createBonusAsync(payload, currentUser) {
+  if (!isHRorAdmin(currentUser)) {
+    throw new Error("Access Denied: Only HR Managers or Admins can allocate bonuses.");
+  }
+
+  const localValidated = {
+    name: String(payload.name || "").trim(),
+    type: payload.type || "Performance",
+    reason: String(payload.reason || "").trim(),
+    payCycle: payload.payCycle || currentPayMonth(),
+    amountMode: payload.amountMode || "fixed",
+    fixedAmount: Number(payload.fixedAmount) || 0,
+    paymentTiming: payload.paymentTiming || "payroll",
+    paymentDate: payload.paymentDate || null,
+    items: Array.isArray(payload.items) ? payload.items : [],
+    status: payload.status || "Approved",
+  };
+
+  if (!hasBackendSession()) {
+    return createBonus(payload, currentUser);
+  }
+
+  if (!localValidated.name) {
+    throw new Error("Validation Error: Bonus name is required.");
+  }
+  if (!localValidated.reason) {
+    throw new Error("Validation Error: Remarks and justification are required.");
+  }
+  if (localValidated.items.length === 0) {
+    throw new Error("Validation Error: At least one recipient employee must be selected.");
+  }
+
+  const apiItems = localValidated.items.map((item) => {
+    const amount = Math.round(Number(item.amount) || 0);
+    if (amount <= 0) {
+      throw new Error(`Validation Error: Bonus amount for employee ${item.employeeId} must be greater than ₹0.`);
+    }
+    const tdsRatePercent =
+      item.tdsRatePercent != null
+        ? Number(item.tdsRatePercent)
+        : item.tds != null && amount > 0
+        ? Math.min(50, Math.max(0, Math.round((Number(item.tds) / amount) * 10000) / 100))
+        : 10.0;
+    return {
+      employeeId: String(item.employeeId || "").trim(),
+      amount,
+      tdsRatePercent,
+    };
+  });
+
+  const totalGross = apiItems.reduce((sum, it) => sum + it.amount, 0);
+  const initialStatus = totalGross > BONUS_APPROVAL_LIMIT ? "Pending Approval" : "Draft";
+
+  const createdRes = await apiClient.post("/v1/payroll/bonuses", {
+    name: localValidated.name,
+    bonusType: localValidated.type,
+    reason: localValidated.reason,
+    payCycle: localValidated.payCycle,
+    amountMode: localValidated.amountMode,
+    fixedAmount: localValidated.fixedAmount,
+    paymentTiming: localValidated.paymentTiming,
+    paymentDate: localValidated.paymentDate,
+    items: apiItems,
+    status: initialStatus,
+  });
+
+  let savedBatch = createdRes?.data;
+  if (!savedBatch?.id) {
+    throw new Error("Bonus creation did not return a valid record ID.");
+  }
+
+  // Advance status to Approved when explicitly authorized and within server transition rules
+  if (localValidated.status === "Approved" && savedBatch.status !== "Approved") {
+    try {
+      const approvedRes = await apiClient.patch(
+        `/v1/payroll/bonuses/${encodeURIComponent(savedBatch.id)}/status`,
+        { status: "Approved", comment: "Authorized via HR Bonus Portal" }
+      );
+      if (approvedRes?.data) savedBatch = approvedRes.data;
+    } catch (statusErr) {
+      // Keep the persisted backend draft/pending batch rather than silently losing it
+      console.warn("[bonusService] Bonus created but auto-approval failed:", statusErr);
+    }
+  }
+
+  const currentList = getBonuses().filter((b) => b.id !== savedBatch.id);
+  const updatedList = [savedBatch, ...currentList];
+  try {
+    localStorage.setItem(BONUSES_STORAGE_KEY, JSON.stringify(updatedList));
+  } catch (e) {}
+  clearDraft();
+  notifyBonusStoreUpdated();
+  return savedBatch;
+}
+
 // ------------------- ELIGIBILITY & EMPLOYEE ROSTER -------------------
 
 export function getEligibleEmployees(filters = {}) {
@@ -118,7 +228,7 @@ export function getEligibleEmployees(filters = {}) {
     else if (exp >= 6 && exp < 10) expTier = "Senior (6-9 yrs)";
     else if (exp >= 10) expTier = "Lead / Architect (10+ yrs)";
 
-    let basicSalary = 60000;
+    let basicSalary = 0;
     if (emp.salaryBreakdown?.basic) {
       basicSalary = emp.salaryBreakdown.basic;
     } else if (emp.salary && typeof emp.salary === "string") {

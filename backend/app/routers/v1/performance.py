@@ -545,7 +545,8 @@ def update_performance_review(
         assert_permission(db, user, "Performance", "View Performance")
 
     is_leader = (user.role or "").strip().upper() in LEADERSHIP_ROLES
-    if not is_leader:
+    is_self_review = review.employee_id == user.employee_id
+    if (not is_leader) or is_self_review:
         if (
             payload.overallScore is not None
             or payload.rating is not None
@@ -555,7 +556,9 @@ def update_performance_review(
         ):
             raise AppError(
                 status.HTTP_403_FORBIDDEN,
-                "Employees cannot modify performance scores, ratings, feedback, or review status.",
+                "Users cannot modify scores, ratings, feedback, or review status on their own performance review."
+                if is_self_review
+                else "Employees cannot modify performance scores, ratings, feedback, or review status.",
             )
     else:
         if payload.overallScore is not None:

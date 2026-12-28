@@ -41,7 +41,7 @@ export function Rail({ className = '', isOpen = false, onClose }) {
 
   const getBadgeValue = (key) => {
     if (key === 'notifs') return unreadCount > 0 ? unreadCount : null;
-    if (key === 'tasks') return 5; // 5 pending tasks
+    if (key === 'tasks') return null; // Dynamic count loaded on Tasks page (BUG-005)
     return null;
   };
 

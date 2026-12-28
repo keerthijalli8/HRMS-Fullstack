@@ -16,7 +16,14 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.security import AppError, CurrentUser, require_hr, require_verified_tenant_context, resolve_employee_tenant_context
+from app.core.security import (
+    AppError,
+    CurrentUser,
+    require_hr,
+    require_verified_tenant_context,
+    resolve_employee_tenant_context,
+    revoke_employee_sessions,
+)
 from app.models.core import Employee, JobApplicant, JobPosting, OffboardingRecord, utc_now_str
 from app.services.email_delivery import (
     send_application_acknowledgement_email,
@@ -816,11 +823,26 @@ def create_offboarding(
 ):
     from app.models.core import Employee
     tenant_id = require_verified_tenant_context(db, user)
-    target_emp = db.get(Employee, payload.employeeId.strip().upper())
+    emp_id = payload.employeeId.strip().upper()
+    target_emp = db.get(Employee, emp_id)
     if target_emp:
         _, target_tenant = resolve_employee_tenant_context(db, target_emp)
         if not target_tenant or target_tenant.id != tenant_id:
             raise AppError(status.HTTP_403_FORBIDDEN, "Employee does not belong to your organization.")
+    # BUG-028: Validate lastWorkingDay >= resignationDate
+    res_date = (payload.resignationDate or "").strip()
+    lwd = (payload.lastWorkingDay or "").strip()
+    if res_date and lwd and lwd < res_date:
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Last working day cannot be earlier than the resignation date.")
+    # BUG-027: Prevent duplicate open resignation for the same employee
+    existing_open = db.scalars(
+        select(OffboardingRecord).where(
+            OffboardingRecord.tenant_id == tenant_id,
+            OffboardingRecord.employee_id == emp_id,
+        )
+    ).all()
+    if any((r.clearance_status or "").strip().lower() not in {"completed", "cleared", "exited", "cancelled", "rejected"} for r in existing_open):
+        raise AppError(status.HTTP_409_CONFLICT, f"An open offboarding record already exists for employee '{emp_id}'.")
     checklist = payload.checklist or {
         "itAssets": False,
         "financeSettlement": False,
@@ -829,7 +851,7 @@ def create_offboarding(
     }
     record = OffboardingRecord(
         id=f"EXIT_{secrets.token_hex(4)}",
-        employee_id=payload.employeeId.strip().upper(),
+        employee_id=emp_id,
         tenant_id=tenant_id,
         employee_name=payload.employeeName,
         role_title=payload.roleTitle,
@@ -864,6 +886,12 @@ def update_offboarding(
         current = json.loads(record.checklist_json or "{}")
         current.update(payload.checklist)
         record.checklist_json = json.dumps(current)
+    # BUG-012: Completed offboarding must deactivate the employee account & revoke sessions.
+    if (record.clearance_status or "").strip().lower() in {"completed", "cleared", "exited"}:
+        emp = db.get(Employee, record.employee_id)
+        if emp and (emp.role or "").strip().upper() != "SUPER_ADMIN":
+            emp.is_active = 0
+            revoke_employee_sessions(db, emp.id, bump_token_version=True)
     db.commit()
     return {"success": True, "id": record.id, "status": record.clearance_status}
 

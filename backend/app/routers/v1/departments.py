@@ -24,6 +24,7 @@ class DepartmentCreate(BaseModel):
     name: str = Field(..., min_length=1)
     code: str = Field(..., min_length=1)
     headName: str | None = None
+    location: str | None = None
     description: str | None = None
     status: str = "Active"
     managerId: str | None = None
@@ -32,6 +33,7 @@ class DepartmentCreate(BaseModel):
 class DepartmentUpdate(BaseModel):
     name: str | None = None
     headName: str | None = None
+    location: str | None = None
     description: str | None = None
     status: str | None = None
     managerId: str | None = None
@@ -43,6 +45,7 @@ def _serialize_dept(d: Department, employee_count: int = 0) -> dict:
         "name": d.name,
         "code": d.code,
         "head_name": d.head_name,
+        "location": d.location,
         "description": d.description,
         "status": d.status,
         "manager_id": d.manager_id,
@@ -195,6 +198,7 @@ def create_department(
         name=payload.name.strip(),
         code=payload.code.strip().upper(),
         head_name=payload.headName,
+        location=payload.location.strip() if payload.location else None,
         description=payload.description,
         status=payload.status.strip() or "Active",
         manager_id=payload.managerId,
@@ -230,6 +234,8 @@ def update_department(
         dept.name = payload.name.strip()
     if payload.headName is not None:
         dept.head_name = payload.headName
+    if payload.location is not None:
+        dept.location = payload.location.strip() or None
     if payload.description is not None:
         dept.description = payload.description
     if payload.status is not None:

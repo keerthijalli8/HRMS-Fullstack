@@ -477,7 +477,7 @@ export default function Attendance({
       <div className="grid-col-span-1">
         <Card
           dataW="overtime"
-          title="Overtime hours (Nov 2026)"
+          title={`Overtime hours (${new Date().toLocaleString('en-US', { month: 'short', year: 'numeric' })})`}
           subtitle="Monthly cap 20h · Warning flag triggered above 15h"
         >
           <div className="flex flex-col gap-3">
