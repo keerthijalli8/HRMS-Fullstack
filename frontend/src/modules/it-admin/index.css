@@ -1,0 +1,448 @@
+/* ============================================================
+   TECHNOMOLD IT ADMINISTRATION — ENTERPRISE DESIGN SYSTEM (.mod-it)
+   Strictly scoped to .mod-it so Employee, HR, Manager, Team Lead,
+   Admin, and Super Admin dashboards remain completely untouched.
+   ============================================================ */
+
+.mod-it,
+.mod-it[data-tpl="glass"],
+:root[data-theme="light"] .mod-it,
+:root[data-theme="light"] .mod-it[data-tpl="glass"],
+html.light .mod-it,
+html.light .mod-it[data-tpl="glass"] {
+  /* ENTERPRISE WHITE PALETTE + TEAL PRIMARY ACCENT */
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --surface2: #f8fafc;
+  --card-bg: #ffffff;
+  --panel-bg: #ffffff;
+  --drawer-bg: #ffffff;
+  --input-bg: #ffffff;
+
+  --glass-panel: #ffffff;
+  --glass-sidebar: #ffffff;
+
+  /* TYPOGRAPHY COLORS */
+  --ink: #0f172a;
+  --muted: #64748b;
+
+  /* BORDERS */
+  --line: #e2e8f0;
+  --line-strong: #cbd5e1;
+  --card-border: 1px solid #e2e8f0;
+
+  /* BRAND & ACCENT (TEAL PRIMARY + SOFT BLUE SECONDARY) */
+  --accent: #0f766e;
+  --accent-hover: #0d645d;
+  --accent-soft: #f0fdfa;
+  --on-accent: #ffffff;
+  --accent2: #2563eb;
+
+  /* SEMANTIC STATUS */
+  --good: #059669;
+  --warn: #d97706;
+  --bad: #dc2626;
+  --info: #0284c7;
+
+  /* TYPOGRAPHY */
+  --font-display: var(--font-primary);
+  --font-body: var(--font-primary);
+  --font-data: var(--font-primary);
+  --base-font-size: 13.5px;
+  --base-line-height: 1.45;
+  --h-weight: 600;
+
+  /* ENTERPRISE GEOMETRY & SPACING */
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 12px;
+  --pad: 16px;
+  --gap: 16px;
+  --rail: 248px;
+
+  /* SUBTLE ELEVATION */
+  --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.03);
+  --panel-shadow: 0 16px 36px -10px rgba(15, 23, 42, 0.14), 0 0 0 1px #e2e8f0;
+  --blur: none;
+
+  color-scheme: light;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: var(--base-font-size);
+  line-height: var(--base-line-height);
+  overflow-x: clip;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 116, 139, 0.35) transparent;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+:root[data-theme="dark"] .mod-it,
+html.dark .mod-it,
+.mod-it[data-theme="dark"] {
+  --bg: #0f172a;
+  --surface: #1e293b;
+  --surface2: #162032;
+  --card-bg: #1e293b;
+  --panel-bg: #1e293b;
+  --drawer-bg: #1e293b;
+  --input-bg: #0f172a;
+  --glass-panel: #1e293b;
+  --glass-sidebar: #111827;
+  --sidebar-bg: #111827;
+  --header-bg: #111827;
+
+  --ink: #f8fafc;
+  --muted: #cbd5e1;
+  --line: #334155;
+  --line-strong: #475569;
+  --card-border: 1px solid #334155;
+  --card-shadow: 0 4px 16px rgba(2, 6, 23, 0.35);
+  --panel-shadow: 0 16px 36px -10px rgba(2, 6, 23, 0.55), 0 0 0 1px #334155;
+
+  --accent: #14b8a6;
+  --accent-hover: #2dd4bf;
+  --accent-soft: rgba(20, 184, 166, 0.16);
+  --on-accent: #ffffff;
+  color-scheme: dark;
+}
+
+.mod-it[data-density="compact"] {
+  --pad: 12px;
+  --gap: 12px;
+}
+
+/* ============================================================
+   TYPOGRAPHY & SELECTION
+   ============================================================ */
+
+.mod-it h1,
+.mod-it h2,
+.mod-it h3,
+.mod-it h4 {
+  text-wrap: balance;
+  font-family: var(--font-display);
+  line-height: 1.25;
+}
+
+.mod-it p {
+  line-height: 1.5;
+}
+
+.mod-it button,
+.mod-it input,
+.mod-it textarea,
+.mod-it select {
+  font-family: inherit;
+}
+
+.mod-it ::selection {
+  background-color: var(--accent-soft);
+  color: var(--ink);
+}
+
+/* ============================================================
+   SIDEBAR NAVIGATION
+   ============================================================ */
+
+.mod-it aside[aria-label="IT Administration Navigation Sidebar"],
+.mod-it #it-mobile-nav-drawer {
+  background: var(--sidebar-bg, #ffffff);
+  border-right: 1px solid var(--line, #e2e8f0);
+  color: var(--ink, #334155);
+  box-shadow: none;
+}
+
+.mod-it aside[aria-label="IT Administration Navigation Sidebar"] nav a[aria-current="page"],
+.mod-it aside[aria-label="IT Administration Navigation Sidebar"] nav button[aria-current="page"],
+.mod-it #it-mobile-nav-drawer nav a[aria-current="page"],
+.mod-it #it-mobile-nav-drawer nav button[aria-current="page"] {
+  background: #f0fdfa;
+  border-color: #ccfbf1;
+  color: #0f766e;
+  font-weight: 600;
+}
+
+.mod-it aside[aria-label="IT Administration Navigation Sidebar"] nav a[aria-current="page"] svg,
+.mod-it aside[aria-label="IT Administration Navigation Sidebar"] nav button[aria-current="page"] svg,
+.mod-it #it-mobile-nav-drawer nav a[aria-current="page"] svg,
+.mod-it #it-mobile-nav-drawer nav button[aria-current="page"] svg {
+  color: #0f766e;
+}
+
+/* ============================================================
+   HEADER & OVERLAYS
+   ============================================================ */
+
+.mod-it #main-content > header {
+  background: var(--header-bg, #ffffff);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+}
+
+.mod-it #global-search-dropdown-menu,
+.mod-it #profile-dropdown-menu,
+.mod-it [data-testid="global-search-dropdown"],
+.mod-it [data-testid="profile-dropdown-menu"],
+.mod-it [data-testid="notifications-dropdown"],
+.mod-it #notifications-dropdown-menu,
+.mod-it #side-drawer-panel,
+.mod-it [aria-labelledby="drawer-title"] > div,
+.mod-it[data-profile-modal] section[role="dialog"],
+.mod-it[data-attendance-modal] section[role="dialog"],
+.mod-it [data-profile-modal] section[role="dialog"],
+.mod-it [data-attendance-modal] section[role="dialog"] {
+  background: var(--panel-bg) !important;
+  color: var(--ink) !important;
+  border-color: var(--line) !important;
+  box-shadow: var(--panel-shadow) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* ============================================================
+   FORM CONTROLS
+   ============================================================ */
+
+.mod-it input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
+.mod-it textarea,
+.mod-it select {
+  color: var(--ink);
+  caret-color: var(--accent);
+}
+
+.mod-it input::placeholder,
+.mod-it textarea::placeholder {
+  color: var(--muted);
+  opacity: 0.8;
+}
+
+.mod-it input:disabled,
+.mod-it textarea:disabled,
+.mod-it select:disabled {
+  cursor: not-allowed;
+}
+
+.mod-it input[type="checkbox"],
+.mod-it input[type="radio"],
+.mod-it input[type="range"] {
+  accent-color: var(--accent);
+}
+
+.mod-it select option,
+.mod-it select optgroup {
+  background-color: var(--panel-bg);
+  color: var(--ink);
+}
+
+.mod-it input[type="date"],
+.mod-it input[type="datetime-local"],
+.mod-it input[type="time"] {
+  color-scheme: light;
+}
+
+:root[data-theme="light"] .mod-it :is(input[type="date"], input[type="datetime-local"], input[type="time"]),
+html.light .mod-it :is(input[type="date"], input[type="datetime-local"], input[type="time"]) {
+  color-scheme: light;
+}
+
+.mod-it input::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  opacity: 0.75;
+}
+
+/* ============================================================
+   CLEAN ENTERPRISE CONTROLS & TABLES
+   ============================================================ */
+
+.mod-it .it-input {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  font-size: 13px;
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.mod-it .it-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.mod-it .it-textarea {
+  width: 100%;
+  padding: 8px 10px;
+  font-size: 13px;
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.mod-it .it-textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.mod-it .it-select {
+  height: 34px;
+  padding: 0 28px 0 10px;
+  font-size: 12.5px;
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  transition: border-color 0.15s ease;
+}
+
+.mod-it .it-select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.mod-it table {
+  border-collapse: collapse;
+  width: 100%;
+  line-height: 1.4;
+}
+
+.mod-it thead {
+  background-color: var(--surface2);
+}
+
+.mod-it th,
+.mod-it thead th,
+.mod-it table th {
+  font-weight: 600;
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  border-bottom: 1px solid var(--line);
+}
+
+.mod-it tbody td,
+.mod-it table td {
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.mod-it tbody tr {
+  border-bottom: 1px solid var(--line);
+  transition: background-color 120ms ease;
+}
+
+.mod-it tbody tr:last-child {
+  border-bottom: none;
+}
+
+.mod-it tbody tr:hover {
+  background-color: var(--surface2);
+}
+
+/* User Accounts responsive table */
+.mod-it .user-accounts-table {
+  width: 100%;
+  min-width: 1060px;
+  table-layout: auto;
+}
+
+/* ============================================================
+   COMPACT METRIC / SECTION UTILITIES
+   ============================================================ */
+
+.mod-it .dashboard-analytics-card {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  height: 100%;
+}
+
+.mod-it .dashboard-section-subtitle {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.mod-it :is(.text-slate-400, .text-gray-400, .text-slate-500, .text-gray-500) {
+  color: var(--muted) !important;
+}
+
+.mod-it .bg-accent2.text-white {
+  color: #ffffff !important;
+}
+
+/* ============================================================
+   SCROLLBARS & ACCESSIBILITY
+   ============================================================ */
+
+.mod-it ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.mod-it ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.mod-it ::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 6px;
+}
+
+.mod-it ::-webkit-scrollbar-thumb:hover {
+  background: var(--muted);
+}
+
+.mod-it .scrollbar-none {
+  scrollbar-width: none;
+}
+
+.mod-it .scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+.mod-it :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.mod-it [hidden] {
+  display: none !important;
+}
+
+/* ============================================================
+   RESPONSIVE ADJUSTMENTS
+   ============================================================ */
+
+@media (max-width: 767px) {
+  .mod-it {
+    --pad: 14px;
+    --gap: 12px;
+  }
+
+  .mod-it .it-drawer-panel {
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+}
+
+@media (min-width: 768px) {
+  .mod-it .it-drawer-panel[style*="--it-drawer-w"] {
+    width: var(--it-drawer-w);
+    max-width: var(--it-drawer-max);
+  }
+}

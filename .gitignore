@@ -1,0 +1,65 @@
+# Node dependencies and build output
+node_modules/
+frontend/node_modules/
+server/node_modules/
+dist/
+build/
+
+# Environment files and secrets
+.env
+.env.*
+!.env.example
+
+# Python virtual environments and cache
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Local databases and logs
+*.sqlite
+*.sqlite3
+*.db
+*.log
+
+# OS/editor files
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Local database files
+backend/data/
+server/backend/data/
+*.sqlite
+*.sqlite3
+*.db
+*.db-shm
+*.db-wal
+
+# Stored biometric photos
+server/backend/secure_storage/photos/
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Backend environment
+backend/.env
+backend/.env.*
+!backend/.env.example
+
+# Frontend environment
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+
+# Test & report artifacts
+.pytest_cache/
+playwright-report/
+test-results/
+*.bak
+*.pem
+*.key
+*.crt
+*.pfx
+*.p12
