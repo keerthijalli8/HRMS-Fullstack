@@ -1,172 +1,655 @@
-import { useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
-import { Building2, CalendarDays, Clock, Palette, Save, ShieldCheck, User } from "lucide-react";
-import { apiClient } from "../../../api/index.js";
-import { AppearanceSettings } from "../../../components/AppearanceSettings.jsx";
-import { useLiveData, useLiveRefresh } from "../../../hooks/useLiveData.js";
-import MyProfile from "../../../shared/MyProfile.jsx";
-import Security from "../../../shared/Security.jsx";
-import { readAttendanceSettings, saveAttendanceSettings } from "../services/attendanceSettings";
+
+import { useEffect, useState } from "react";
+import { useLocation, useSearchParams } from "react-router-dom";
 import "../style/Settings.css";
+import { readAdminProfile } from "../services/adminProfile";
+import {
+  readAttendanceSettings,
+  saveAttendanceSettings,
+} from "../services/attendanceSettings";
+import {
+  Building2,
+  User,
+  Palette,
+  Clock,
+  CalendarDays,
+  Bell,
+  ShieldCheck,
+  Save,
+  Check
+} from "lucide-react";
+import { useCompanyTheme } from "../context/CompanyThemeContext";
+import { AppearanceSettings } from "../../../components/AppearanceSettings.jsx";
 
-const TABS = [
-  { name: "Company", icon: Building2 },
-  { name: "Profile", icon: User },
-  { name: "Appearance", icon: Palette },
-  { name: "Working Hours", icon: Clock },
-  { name: "Leave Policy", icon: CalendarDays },
-  { name: "Security", icon: ShieldCheck },
-];
-const COMPANY_FIELDS = [["name", "Company Name", "text"], ["email", "Company Email", "email"], ["phone", "Contact Number", "tel"], ["address", "Company Address", "text"]];
+const VALID_SETTINGS_TABS = new Set([
+  "Company",
+  "Profile",
+  "Appearance",
+  "Working Hours",
+  "Leave Policy",
+  "Notifications",
+  "Security",
+]);
 
-const loadCompany = async () => {
-  const { data = {} } = await apiClient.get("/v1/organization");
-  const config = data.config || {};
-  return { name: data.name || "", email: config.email || "", phone: config.phone || "", address: config.address || "" };
-};
-const loadBalances = async () => (await apiClient.get("/v1/leaves/policy")).data || [];
-
-function Heading({ title, children }) {
-  return <div className="settings-section-title"><h2>{title}</h2><p>{children}</p></div>;
-}
-
-function SaveArea({ message, busy }) {
-  return (
-    <div className="settings-save-area">
-      <span className="settings-save-message" role="status">{message}</span>
-      <button type="submit" className="settings-save-btn" disabled={busy}><Save size={16} />{busy ? "Saving..." : "Save Settings"}</button>
-    </div>
+function Settings() {
+  const { adminTheme = "light", setAdminTheme } = useCompanyTheme() || {};
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialTabParam = searchParams.get("tab");
+  const defaultTab = location.pathname.endsWith("/profile") ? "Profile" : "Company";
+  const [activeTab, setActiveTab] = useState(
+    VALID_SETTINGS_TABS.has(initialTabParam) ? initialTabParam : defaultTab
   );
-}
 
-function CompanyTab() {
-  const { data: company, loading, error, reload } = useLiveData(loadCompany, ["organization", "settings"], null);
-  const [draft, setDraft] = useState(null);
-  const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
-  const form = { ...company, ...draft };
-
-  const save = async (event) => {
-    event.preventDefault();
-    if (!form.name.trim()) return setMessage("Enter the company name.");
-    setBusy(true);
-    try {
-      await apiClient.put("/v1/organization", { name: form.name.trim(), config: { email: form.email.trim(), phone: form.phone.trim(), address: form.address.trim() } });
-      await reload();
-      setDraft(null);
-      setMessage("Company details saved for everyone.");
-    } catch (err) {
-      setMessage(err.message);
-    } finally {
-      setBusy(false);
+  useEffect(() => {
+    const paramTab = searchParams.get("tab");
+    if (VALID_SETTINGS_TABS.has(paramTab)) {
+      setActiveTab(paramTab);
+    } else if (location.pathname.endsWith("/profile")) {
+      setActiveTab("Profile");
     }
-    return undefined;
+  }, [searchParams, location.pathname]);
+  const [savedMessage, setSavedMessage] = useState("");
+  const [savedAdminProfile] = useState(readAdminProfile);
+  const [profilePhoto, setProfilePhoto] = useState(savedAdminProfile.photo);
+  const [adminProfile, setAdminProfile] = useState({
+    name: "", id: "", email: "", designation: "", department: "", photo: "", phone: "", dateOfBirth: "", gender: "", address: "", emergencyContact: "",
+    ...savedAdminProfile,
+    bankName: "",
+    accountHolder: "",
+    accountNumber: "",
+    ifscCode: "",
+    branch: ""
+  });
+
+  const [company, setCompany] = useState({
+    name: "",
+    email: "",
+    phone: "",
+    address: ""
+  });
+
+  const [workingHours, setWorkingHours] = useState(readAttendanceSettings);
+
+  const [policies, setPolicies] = useState({
+    casual: "12",
+    sick: "10",
+    earned: "15",
+    notice: "30"
+  });
+
+  const [notifications, setNotifications] = useState({
+    leave: true,
+    attendance: true,
+    payroll: true,
+    email: false
+  });
+
+  const tabs = [
+    { name: "Company", icon: Building2 },
+    { name: "Profile", icon: User },
+    { name: "Appearance", icon: Palette },
+    { name: "Working Hours", icon: Clock },
+    { name: "Leave Policy", icon: CalendarDays },
+    { name: "Notifications", icon: Bell },
+    { name: "Security", icon: ShieldCheck }
+  ];
+
+  const updateCompany = (field, value) => {
+    setCompany(previous => ({ ...previous, [field]: value }));
   };
 
-  return (
-    <form onSubmit={save}>
-      <Heading title="Company Information">Manage your organization details. More fields are on the <Link to="/admin/organization">Organization Profile</Link> page.</Heading>
-      {error && <p role="alert">{error}</p>}
-      {loading && !company ? <p>Loading company details...</p> : (
-        <div className="settings-form-grid">
-          {COMPANY_FIELDS.map(([key, label, type]) => (
-            <label className="settings-field" key={key}><span>{label}</span>
-              <input type={type} value={form[key] || ""} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} />
-            </label>
-          ))}
-        </div>
-      )}
-      <SaveArea message={message} busy={busy || !company} />
-    </form>
-  );
-}
-
-function WorkingHoursTab() {
-  const [saved, setSaved] = useState(readAttendanceSettings);
-  const [draft, setDraft] = useState(null);
-  const [message, setMessage] = useState("");
-  const form = { ...saved, ...draft };
-  const set = (key) => (e) => setDraft({ ...draft, [key]: e.target.value });
-  useLiveRefresh(() => setSaved(readAttendanceSettings()), ["state", "settings"]);
-
-  const save = (event) => {
-    event.preventDefault();
-    try {
-      setSaved(saveAttendanceSettings(form));
-      setDraft(null);
-      setMessage("Working hours saved for the whole company.");
-    } catch (error) {
-      setMessage(error.message);
-    }
+  const updateHours = (field, value) => {
+    setWorkingHours(previous => ({ ...previous, [field]: value }));
   };
 
-  return (
-    <form onSubmit={save}>
-      <Heading title="Working Hours">Office times used by the Attendance page and the dashboard.</Heading>
-      <div className="settings-form-grid">
-        {[["start", "Office Start Time"], ["end", "Office End Time"], ["lateAfter", "Late Arrival Threshold"]].map(([key, label]) => (
-          <label className="settings-field" key={key}><span>{label}</span><input type="time" value={form[key]} onChange={set(key)} /></label>
-        ))}
-        <label className="settings-field"><span>Company Timezone</span>
-          <select value={form.timezone} onChange={set("timezone")}>
-            <option value="Asia/Kolkata">Asia/Kolkata (India Standard Time)</option>
-            <option value="UTC">UTC</option>
-            <option value="Europe/London">Europe/London</option>
-            <option value="America/New_York">America/New_York</option>
-          </select>
-        </label>
-        <label className="settings-field"><span>Working Days</span>
-          <select value={form.workingDays} onChange={set("workingDays")}><option>Monday - Friday</option><option>Monday - Saturday</option><option>All Days</option></select>
-        </label>
-      </div>
-      <SaveArea message={message} />
-    </form>
-  );
-}
+  const updatePolicies = (field, value) => {
+    setPolicies(previous => ({ ...previous, [field]: value }));
+  };
 
-function LeavePolicyTab() {
-  const { data, loading, error } = useLiveData(loadBalances, ["leaves", "state", "settings"]);
-  return (
-    <>
-      <Heading title="Leave Policy">Days per year used for every employee&apos;s balance. Change them under <Link to="/admin/hr-configuration?tab=leave">HR Configuration</Link>.</Heading>
-      {error && <p role="alert">{error}</p>}
-      {loading && !data.length ? <p>Loading leave policy...</p> : (
-        <div className="settings-form-grid">
-          {data.map((row) => (
-            <div className="settings-field" key={row.type}><span>{row.name}</span><strong>{row.annual === null ? "No limit" : `${row.annual} days`}</strong></div>
-          ))}
-        </div>
-      )}
-    </>
-  );
-}
+  const updateNotifications = (field, value) => {
+    setNotifications(previous => ({ ...previous, [field]: value }));
+  };
 
-const PANELS = {
-  Company: CompanyTab,
-  Profile: MyProfile,
-  Appearance: AppearanceSettings,
-  "Working Hours": WorkingHoursTab,
-  "Leave Policy": LeavePolicyTab,
-  Security,
-};
+  const updateAdminProfile = (field, value) => {
+    setAdminProfile(previous => ({ ...previous, [field]: value }));
+  };
 
-export default function Settings() {
-  const [params, setParams] = useSearchParams();
-  const active = PANELS[params.get("tab")] ? params.get("tab") : "Company";
-  const Panel = PANELS[active];
+  const handleProfilePhotoChange = event => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith("image/")) {
+      setSavedMessage("Please select an image file for the profile photo.");
+      event.target.value = "";
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setProfilePhoto(reader.result);
+        setSavedMessage("");
+      }
+    };
+    reader.onerror = () => {
+      setSavedMessage("Unable to read the selected profile photo.");
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSave = () => {
+    if (activeTab === "Working Hours") {
+      try {
+        setWorkingHours(saveAttendanceSettings(workingHours));
+        setSavedMessage("Attendance timings saved in this browser.");
+      } catch (error) {
+        console.error("Unable to save attendance timings.", error);
+        setSavedMessage(error.message || "Unable to save attendance timings.");
+      }
+      return;
+    }
+
+    if (activeTab === "Profile") {
+      setSavedMessage("Profile details are provided by your signed-in account.");
+      return;
+    }
+
+    if (activeTab === "Appearance") {
+      setAdminTheme?.(adminTheme);
+      setSavedMessage(
+        `${adminTheme === "classic" ? "Classic Theme" : "Light Theme"} preference saved for your account.`
+      );
+      return;
+    }
+
+    setSavedMessage("Settings updated in this session.");
+  };
+
+  const renderContent = () => {
+    switch (activeTab) {
+      case "Company":
+        return (
+          <>
+            <div className="settings-section-title">
+              <h2>Company Information</h2>
+              <p>Manage your organization details.</p>
+            </div>
+
+            <div className="settings-form-grid">
+              <div className="settings-field">
+                <label>Company Name</label>
+                <input
+                  value={company.name}
+                  onChange={e => updateCompany("name", e.target.value)}
+                />
+              </div>
+
+              <div className="settings-field">
+                <label>Company Email</label>
+                <input
+                  type="email"
+                  value={company.email}
+                  onChange={e => updateCompany("email", e.target.value)}
+                />
+              </div>
+
+              <div className="settings-field">
+                <label>Contact Number</label>
+                <input
+                  value={company.phone}
+                  onChange={e => updateCompany("phone", e.target.value)}
+                />
+              </div>
+
+              <div className="settings-field">
+                <label>Company Address</label>
+                <input
+                  value={company.address}
+                  onChange={e => updateCompany("address", e.target.value)}
+                />
+              </div>
+            </div>
+          </>
+        );
+
+      case "Profile":
+        return (
+          <>
+            <div className="settings-section-title">
+              <h2>Admin Profile</h2>
+              <p>Manage the administrator account information.</p>
+            </div>
+
+            <div className="settings-profile-card">
+              <div className="settings-profile-avatar">
+                {profilePhoto ? (
+                  <img src={profilePhoto} alt="Admin profile" />
+                ) : (
+                  adminProfile.name.trim().charAt(0).toUpperCase() || "A"
+                )}
+              </div>
+              <div>
+                <h3>{adminProfile.name || "Admin User"}</h3>
+                <p>{adminProfile.id || adminProfile.email}</p>
+                <p>{adminProfile.designation || "System Administrator"}</p>
+                <p>{adminProfile.department || "Other"} department</p>
+                <span>Administrator access</span>
+              </div>
+            </div>
+
+            <div className="settings-form-grid">
+              <div className="settings-field">
+                <label>Full Name</label>
+                <input
+                  disabled
+                  value={adminProfile.name}
+                  onChange={e => updateAdminProfile("name", e.target.value)}
+                />
+              </div>
+
+              <div className="settings-field">
+                <label>Admin ID</label>
+                <input
+                  disabled
+                  value={adminProfile.id || ""}
+                  onChange={e => updateAdminProfile("id", e.target.value)}
+                />
+              </div>
+
+              <div className="settings-field">
+                <label>Email Address</label>
+                <input
+                  type="email"
+                  disabled
+                  value={adminProfile.email}
+                  onChange={e => updateAdminProfile("email", e.target.value)}
+                />
+              </div>
+
+              <div className="settings-field">
+                <label>Designation</label>
+                <input
+                  disabled
+                  value={adminProfile.designation}
+                  onChange={e => updateAdminProfile("designation", e.target.value)}
+                />
+              </div>
+
+              <div className="settings-field">
+                <label>Department</label>
+                <select
+                  disabled
+                  value={adminProfile.department || "Other"}
+                  onChange={e => updateAdminProfile("department", e.target.value)}
+                >
+                  <option value="HR">HR</option>
+                  <option value="Manager">Manager</option>
+                  <option value="Other">Other</option>
+                </select>
+              </div>
+
+              <div className="settings-field">
+                <label>Profile Photo</label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleProfilePhotoChange}
+                />
+              </div>
+
+              <div className="settings-profile-subheading">
+                <h3>Personal Details</h3>
+              </div>
+
+              <div className="settings-field">
+                <label>Phone Number</label>
+                <input
+                  type="tel"
+                  disabled
+                  value={adminProfile.phone}
+                  onChange={e => updateAdminProfile("phone", e.target.value)}
+                />
+              </div>
+
+              <div className="settings-field">
+                <label>Date of Birth</label>
+                <input
+                  type="date"
+                  disabled
+                  value={adminProfile.dateOfBirth}
+                  onChange={e => updateAdminProfile("dateOfBirth", e.target.value)}
+                />
+              </div>
+
+              <div className="settings-field">
+                <label>Gender</label>
+                <select
+                  disabled
+                  value={adminProfile.gender}
+                  onChange={e => updateAdminProfile("gender", e.target.value)}
+                >
+                  <option value="">Select gender</option>
+                  <option value="Female">Female</option>
+                  <option value="Male">Male</option>
+                  <option value="Non-binary">Non-binary</option>
+                  <option value="Prefer not to say">Prefer not to say</option>
+                </select>
+              </div>
+
+              <div className="settings-field">
+                <label>Emergency Contact</label>
+                <input
+                  type="tel"
+                  disabled
+                  value={adminProfile.emergencyContact}
+                  onChange={e => updateAdminProfile("emergencyContact", e.target.value)}
+                />
+              </div>
+
+              <div className="settings-field settings-field-full">
+                <label>Address</label>
+                <input
+                  disabled
+                  value={adminProfile.address}
+                  onChange={e => updateAdminProfile("address", e.target.value)}
+                />
+              </div>
+
+              <div className="settings-profile-subheading">
+                <h3>Bank Details</h3>
+              </div>
+
+              <div className="settings-field">
+                <label>Bank Name</label>
+                <input
+                  disabled
+                  value={adminProfile.bankName}
+                  onChange={e => updateAdminProfile("bankName", e.target.value)}
+                />
+              </div>
+
+              <div className="settings-field">
+                <label>Account Holder Name</label>
+                <input
+                  disabled
+                  value={adminProfile.accountHolder}
+                  onChange={e => updateAdminProfile("accountHolder", e.target.value)}
+                />
+              </div>
+
+              <div className="settings-field">
+                <label>Account Number</label>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  disabled
+                  value={adminProfile.accountNumber}
+                  onChange={e => updateAdminProfile("accountNumber", e.target.value)}
+                />
+              </div>
+
+              <div className="settings-field">
+                <label>IFSC Code</label>
+                <input
+                  disabled
+                  value={adminProfile.ifscCode}
+                  onChange={e => updateAdminProfile("ifscCode", e.target.value)}
+                />
+              </div>
+
+              <div className="settings-field">
+                <label>Branch</label>
+                <input
+                  disabled
+                  value={adminProfile.branch}
+                  onChange={e => updateAdminProfile("branch", e.target.value)}
+                />
+              </div>
+            </div>
+          </>
+        );
+
+      case "Working Hours":
+        return (
+          <>
+            <div className="settings-section-title">
+              <h2>Working Hours</h2>
+              <p>Configure office times, late arrival threshold, and the company timezone.</p>
+            </div>
+
+            <div className="settings-form-grid">
+              <div className="settings-field">
+                <label>Office Start Time</label>
+                <input
+                  type="time"
+                  value={workingHours.start}
+                  onChange={e => updateHours("start", e.target.value)}
+                />
+              </div>
+
+              <div className="settings-field">
+                <label>Office End Time</label>
+                <input
+                  type="time"
+                  value={workingHours.end}
+                  onChange={e => updateHours("end", e.target.value)}
+                />
+              </div>
+
+              <div className="settings-field">
+                <label>Late Arrival Threshold</label>
+                <input
+                  type="time"
+                  value={workingHours.lateAfter}
+                  onChange={e => updateHours("lateAfter", e.target.value)}
+                />
+              </div>
+
+              <div className="settings-field">
+                <label>Company Timezone</label>
+                <select
+                  value={workingHours.timezone}
+                  onChange={e => updateHours("timezone", e.target.value)}
+                >
+                  <option value="Asia/Kolkata">Asia/Kolkata (India Standard Time)</option>
+                  <option value="UTC">UTC</option>
+                  <option value="Europe/London">Europe/London</option>
+                  <option value="America/New_York">America/New_York</option>
+                </select>
+              </div>
+
+              <div className="settings-field">
+                <label>Working Days</label>
+                <select
+                  value={workingHours.workingDays}
+                  onChange={e => updateHours("workingDays", e.target.value)}
+                >
+                  <option>Monday - Friday</option>
+                  <option>Monday - Saturday</option>
+                  <option>All Days</option>
+                </select>
+              </div>
+            </div>
+          </>
+        );
+
+      case "Leave Policy":
+        return (
+          <>
+            <div className="settings-section-title">
+              <h2>Leave Policy</h2>
+              <p>Configure annual leave allowances in days.</p>
+            </div>
+
+            <div className="settings-form-grid">
+              <div className="settings-field">
+                <label>Casual Leave (Days)</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={policies.casual}
+                  onChange={e => updatePolicies("casual", e.target.value)}
+                />
+              </div>
+
+              <div className="settings-field">
+                <label>Sick Leave (Days)</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={policies.sick}
+                  onChange={e => updatePolicies("sick", e.target.value)}
+                />
+              </div>
+
+              <div className="settings-field">
+                <label>Earned Leave (Days)</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={policies.earned}
+                  onChange={e => updatePolicies("earned", e.target.value)}
+                />
+              </div>
+
+              <div className="settings-field">
+                <label>Notice Period (Days)</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={policies.notice}
+                  onChange={e => updatePolicies("notice", e.target.value)}
+                />
+              </div>
+            </div>
+          </>
+        );
+
+      case "Notifications":
+        return (
+          <>
+            <div className="settings-section-title">
+              <h2>Notification Preferences</h2>
+              <p>Choose which notifications the admin receives.</p>
+            </div>
+
+            <div className="settings-toggle-list">
+              {[
+                ["leave", "Leave Applications", "Receive updates about leave requests."],
+                ["attendance", "Attendance Alerts", "Receive employee attendance updates."],
+                ["payroll", "Payroll Updates", "Receive payroll status notifications."],
+                ["email", "Email Notifications", "Enable email notification preference."]
+              ].map(([key, title, description]) => (
+                <div className="settings-toggle-row" key={key}>
+                  <div>
+                    <h3>{title}</h3>
+                    <p>{description}</p>
+                  </div>
+
+                  <label className="settings-switch">
+                    <input
+                      type="checkbox"
+                      checked={notifications[key]}
+                      onChange={e => updateNotifications(key, e.target.checked)}
+                    />
+                    <span className="settings-switch-slider"></span>
+                  </label>
+                </div>
+              ))}
+            </div>
+          </>
+        );
+
+      case "Appearance": {
+        return (
+          <AppearanceSettings
+            onSaved={(_saved, msg) => setSavedMessage(msg)}
+          />
+        );
+      }
+
+      case "Security":
+        return (
+          <>
+            <div className="settings-section-title">
+              <h2>Security Settings</h2>
+              <p>Manage basic administrator account security.</p>
+            </div>
+
+            <div className="settings-form-grid">
+              <div className="settings-field">
+                <label>Current Password</label>
+                <input type="password" placeholder="Enter current password" />
+              </div>
+
+              <div className="settings-field">
+                <label>New Password</label>
+                <input type="password" placeholder="Enter new password" />
+              </div>
+
+              <div className="settings-field">
+                <label>Confirm Password</label>
+                <input type="password" placeholder="Confirm new password" />
+              </div>
+            </div>
+
+            <p className="settings-security-note">
+              Password changes are not connected to the authentication backend yet.
+            </p>
+          </>
+        );
+
+      default:
+        return null;
+    }
+  };
 
   return (
     <div className="settings-page">
       <div className="settings-layout">
         <aside className="settings-tabs">
-          {TABS.map(({ name, icon: Icon }) => (
-            <button key={name} type="button" className={`settings-tab ${active === name ? "active" : ""}`} onClick={() => setParams({ tab: name })}>
-              <Icon size={18} /><span>{name}</span>
-            </button>
-          ))}
+          {tabs.map(tab => {
+            const Icon = tab.icon;
+
+            return (
+              <button
+                key={tab.name}
+                className={`settings-tab ${activeTab === tab.name ? "active" : ""}`}
+                onClick={() => {
+                  setActiveTab(tab.name);
+                  if (["Profile", "Appearance", "Security"].includes(tab.name)) {
+                    setSearchParams({ tab: tab.name });
+                  } else {
+                    setSearchParams({});
+                  }
+                  setSavedMessage("");
+                }}
+              >
+                <Icon size={18} />
+                <span>{tab.name}</span>
+              </button>
+            );
+          })}
         </aside>
-        <section className="settings-content"><Panel /></section>
+
+        <section className="settings-content">
+          {renderContent()}
+
+          {activeTab !== "Appearance" && (
+            <div className="settings-save-area">
+              <span className="settings-save-message">{savedMessage}</span>
+
+              <button className="settings-save-btn" onClick={handleSave}>
+                <Save size={16} />
+                Save Settings
+              </button>
+            </div>
+          )}
+        </section>
       </div>
     </div>
   );
 }
+
+export default Settings;

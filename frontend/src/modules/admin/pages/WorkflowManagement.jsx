@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Check, ChevronRight, Clock3, Edit3, Plus, Route, Save, ShieldCheck, Trash2, Users, X } from "lucide-react";
-import useEmployeeRecords from "../hooks/useEmployeeRecords";
-import { subscribeLiveSync } from "../../../services/liveSync.js";
+import { readEmployeeRecords } from "../services/employeeRecords";
 import { readAdminProfile } from "../services/adminProfile";
 import { getTenantId, } from "../services/companyBranding";
 import { emptyEscalation, emptyWorkflow, loadApprovalData, newId, removeApprovalRecord, saveApprovalRecord, workflowTypes, approverTypes, approvalModes } from "../services/approvalWorkflows";
@@ -13,13 +12,13 @@ const statusClass = (value) => String(value || "").toLowerCase().replaceAll(" ",
 
 export default function WorkflowManagement() {
   const tenantId = getTenantId();
-  const employees = useEmployeeRecords();
+  const employees = useMemo(() => readEmployeeRecords(), []);
   const profile = readAdminProfile();
   const person = employees.find((item) => String(item.id) === String(profile.id || profile.employeeId) || item.email === profile.email);
   const role = person?.role || profile.role || profile.accessRole || profile.designation || "Employee";
   let savedPermissions = null;
   try { savedPermissions = JSON.parse(localStorage.getItem(`hrms-permissions-role-${role}`) || "null"); } catch { savedPermissions = null; }
-  const isAdmin = profile.role === "ADMIN";
+  const isAdmin = ["Admin", "Organization Admin", "System Administrator"].includes(role);
   const can = (action) => isAdmin || Boolean(savedPermissions?.actions?.["Workflow Management"]?.[action]);
   const [data, setData] = useState({ workflows: [], approvers: [], escalations: [], history: [] });
   const [tab, setTab] = useState("dashboard");
@@ -29,13 +28,7 @@ export default function WorkflowManagement() {
   const [editing, setEditing] = useState(null);
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(true);
-  useEffect(() => {
-    let active = true;
-    const load = () => loadApprovalData(tenantId).then((next) => { if (active) { setData(next); setLoading(false); } });
-    load();
-    const stop = subscribeLiveSync(["settings", "admin", "leaves"], load);
-    return () => { active = false; stop(); };
-  }, [tenantId]);
+  useEffect(() => { let active = true; loadApprovalData(tenantId).then((next) => { if (active) { setData(next); setLoading(false); } }); return () => { active = false; }; }, [tenantId]);
   const workflows = data.workflows.filter((row) => (!filter || row.status === filter) && (!departmentFilter || row.department === departmentFilter));
   const kpis = { total: data.workflows.length, active: data.workflows.filter((row) => row.status === "Active").length, inactive: data.workflows.filter((row) => row.status !== "Active").length, pending: data.history.filter((row) => ["Pending", "In Progress"].includes(row.status)).length, completed: data.history.filter((row) => ["Approved", "Completed"].includes(row.status)).length, escalated: data.history.filter((row) => row.status === "Escalated").length };
   const notify = (message) => { setNotice(message); window.setTimeout(() => setNotice(""), 3500); };

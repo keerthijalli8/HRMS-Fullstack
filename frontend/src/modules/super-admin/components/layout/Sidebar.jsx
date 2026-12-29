@@ -7,7 +7,6 @@ import { DashboardSwitcher } from "../../../../components/DashboardSwitcher.jsx"
 import {
   LayoutDashboard,
   Building2,
-  ClipboardList,
   CreditCard,
   Layers,
   Receipt,
@@ -23,7 +22,6 @@ const navigationItems = [
   { name: "Dashboard", path: "/super-admin/dashboard", icon: LayoutDashboard },
   { name: "Tenant Management", path: "/super-admin/tenants", icon: Building2 },
   { name: "Subscription Details", path: "/super-admin/subscriptions", icon: CreditCard },
-  { name: "Subscription Requests", path: "/super-admin/subscription-requests", icon: ClipboardList },
   { name: "Plan Management", path: "/super-admin/plans", icon: Layers },
   { name: "Billing", path: "/super-admin/billing", icon: Receipt },
   { name: "Module Management", path: "/super-admin/modules", icon: Puzzle },

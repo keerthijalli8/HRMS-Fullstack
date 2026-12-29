@@ -10,7 +10,6 @@ import { downloadCsv } from "../utils/downloadCsv";
 import { readTenantRecords, TENANT_STORAGE_KEY } from "../utils/licenseKeys.js";
 import { OrganizationLicenseCard } from "../components/OrganizationLicenseCard.jsx";
 import { LocationsManager } from "../components/LocationsManager.jsx";
-import { reportSaveError } from '../../../services/saveErrors.js';
 
 const STORAGE_KEY = "hrms-organization-admin";
 const configs = {
@@ -535,7 +534,7 @@ function Collection({ section, rows, query, setQuery, store, persist, showForm, 
   const remove = async (id) => {
     if (section === "users") {
       if (!window.confirm("Delete this user account?")) return;
-      await apiClient.delete(`/v1/employees/${encodeURIComponent(id)}`).catch(reportSaveError('Employee'));
+      await apiClient.delete(`/v1/employees/${encodeURIComponent(id)}`).catch(() => {});
     }
     persist({ ...store, [section]: store[section].filter((row) => row.id !== id) });
   };

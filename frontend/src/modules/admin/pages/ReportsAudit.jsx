@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Activity, AlertTriangle, BarChart3, CheckCircle2, Clock3, Download, Eye, FileCog, LockKeyhole, ShieldAlert, Users, X } from "lucide-react";
-import { apiClient, hasBackendSession } from "../../../api/index.js";
+import { hasBackendSession } from "../../../api/index.js";
 import { getOrganizationEmployees } from "../data/organizationData";
 import { readAuditLog, syncAuditLogFromApi } from "../services/auditLog";
 import { readAdminProfile } from "../services/adminProfile";
@@ -94,16 +94,7 @@ export default function ReportsAudit() {
       setRawLogs(readAuditLog());
       setEmployees(getOrganizationEmployees());
     };
-    const syncRemote = () =>
-      Promise.allSettled([
-        syncAuditLogFromApi().catch(() => {}).finally(() => setRawLogs(readAuditLog())),
-        hasBackendSession()
-          ? apiClient.get("/v1/employees").then((res) => {
-              const list = Array.isArray(res?.data) ? res.data : (Array.isArray(res) ? res : null);
-              if (list) setEmployees(list);
-            }).catch(() => {})
-          : Promise.resolve(),
-      ]);
+    const syncRemote = () => syncAuditLogFromApi().catch(() => {}).finally(refresh);
     const unsub = subscribeLiveSync(["audit", "employees", "leaves", "attendance", "payroll", "state"], syncRemote);
     window.addEventListener("hrms-audit-log-updated", refresh);
     window.addEventListener("storage", refresh);

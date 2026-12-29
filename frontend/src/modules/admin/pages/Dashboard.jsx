@@ -181,20 +181,16 @@ const getLocalDateKey = (date) => {
 function Dashboard() {
   const navigate = useNavigate();
   const { user: authUser } = useAuth();
-  const [allEmployeeRecords, setEmployeeRoleRecords] = useState(() => readEmployeeRecords());
-  // Dashboard counts are about people working here now; deactivated people stay on the Employees page.
-  const employeeRoleRecords = useMemo(() => allEmployeeRecords.filter((person) => person.status !== "Inactive"), [allEmployeeRecords]);
-  const adminProfile = readAdminProfile();
+  const [employeeRoleRecords, setEmployeeRoleRecords] = useState(() => readEmployeeRecords());
+  const [adminProfile, setAdminProfile] = useState(readAdminProfile);
   const [auditLogs, setAuditLogs] = useState(readAuditLog);
   const [attendanceSettings, setAttendanceSettings] = useState(readAttendanceSettings);
   const [attendanceHistory, setAttendanceHistory] = useState(readAttendanceRecords);
   const [dbLeaveRequests, setDbLeaveRequests] = useState(null);
   const [dbPerfReviews, setDbPerfReviews] = useState(null);
-  const [payrollRuns, setPayrollRuns] = useState([]);
   const [attendanceEmployeeId] = useState(() => {
     const savedEmployeeId = readAdminProfile().id;
-    // Attendance on this page is always the signed-in person's own.
-    if (hasBackendSession() || employeeRoleRecords.some((employee) => employee.id === savedEmployeeId)) {
+    if (employeeRoleRecords.some((employee) => employee.id === savedEmployeeId)) {
       return savedEmployeeId;
     }
     return employeeRoleRecords.find((employee) => employee.role === "Employee")?.id ||
@@ -256,7 +252,6 @@ function Dashboard() {
           syncAuditLogFromApi().then((list) => { if (active && Array.isArray(list)) setAuditLogs(list); }),
           apiClient.get("/v1/leaves").then((res) => { if (active && Array.isArray(res?.data)) setDbLeaveRequests(res.data); }).catch(() => {}),
           apiClient.get("/v1/performance").then((res) => { if (active && Array.isArray(res?.data)) setDbPerfReviews(res.data); }).catch(() => {}),
-          apiClient.get("/v1/payroll/runs").then((res) => { if (active && Array.isArray(res?.data)) setPayrollRuns(res.data); }).catch(() => {}),
           apiClient.get("/v1/organization/locations").then((res) => { if (active && Array.isArray(res?.data)) setOfficeLocationsCount(res.data.length); }).catch(() => {}),
         ]).catch(() => {});
       }
@@ -269,7 +264,7 @@ function Dashboard() {
 
     syncDashboardFromServer();
     const unsubSync = subscribeLiveSync(
-      ["employees", "attendance", "leaves", "performance", "payroll", "organization", "audit", "settings", "state"],
+      ["employees", "attendance", "leaves", "performance", "audit", "settings", "state"],
       syncDashboardFromServer
     );
     window.addEventListener("hrms-attendance-settings-updated", loadSettings);
@@ -282,6 +277,12 @@ function Dashboard() {
       window.removeEventListener("hrms-attendance-updated", loadRecords);
       window.removeEventListener("hrms-employees-updated", loadEmployees);
     };
+  }, []);
+
+  useEffect(() => {
+    const refreshProfile = () => setAdminProfile(readAdminProfile());
+    window.addEventListener("admin-profile-updated", refreshProfile);
+    return () => window.removeEventListener("admin-profile-updated", refreshProfile);
   }, []);
 
   useEffect(() => {
@@ -372,9 +373,18 @@ function Dashboard() {
       attendanceStatus: "Early Check-out",
     }));
   const pendingLeaveApprovals = currentLeaveRecords.filter((record) => record.status === "Pending").length;
-  const performanceRecords = dbPerfReviews || [];
-  const completedReviews = performanceRecords.filter((review) => review.status === "Completed").length;
-  const pendingReviews = performanceRecords.length - completedReviews;
+  const readStoredCount = (key, statuses) => {
+    try {
+      const records = JSON.parse(localStorage.getItem(key) || "[]");
+      return Array.isArray(records) ? records.filter((record) => !statuses || statuses.includes(record.status)).length : 0;
+    } catch { return 0; }
+  };
+  const completedReviews = Array.isArray(dbPerfReviews)
+    ? dbPerfReviews.filter((r) => ["Completed", "complete"].includes(r.status)).length
+    : readStoredCount("hrms-performance-reviews", ["Completed", "complete"]);
+  const pendingReviews = Array.isArray(dbPerfReviews)
+    ? dbPerfReviews.filter((r) => ["Pending", "pending", "Draft"].includes(r.status)).length
+    : readStoredCount("hrms-performance-reviews", ["Pending", "pending"]);
 
   // ---------------------------------------------
   // ATTENDANCE TRACKER CALCULATIONS
@@ -752,6 +762,23 @@ function Dashboard() {
   void dashboardKpis;
   void dashboardDataBlocks;
 
+  const storedPayroll = useMemo(() => {
+    try {
+      const value = JSON.parse(localStorage.getItem("hrms-payroll-data-v1") || "{}");
+      return value && typeof value === "object" ? value : {};
+    } catch {
+      return {};
+    }
+  }, []);
+  const payrollRuns = Array.isArray(storedPayroll.runs) ? storedPayroll.runs : [];
+  const performanceRecords = useMemo(() => {
+    try {
+      const value = JSON.parse(localStorage.getItem("hrms-performance-reviews") || "[]");
+      return Array.isArray(value) ? value : [];
+    } catch {
+      return [];
+    }
+  }, []);
   const scopedAuditLogs = auditLogs
     .filter((record) => {
       const eventCompany = record?.companyId || record?.company_id || record?.company;
@@ -772,15 +799,16 @@ function Dashboard() {
   });
   const configurationAlerts = scopedAuditLogs.filter((record) => /configuration|settings|permission|role|policy|module/i.test(`${record.action || ""} ${record.module || ""} ${record.description || ""}`));
   const leaveStatusRows = ["Approved", "Pending", "Rejected"].map((status) => ({ label: status, value: currentLeaveRecords.filter((record) => String(record.status).toLowerCase() === status.toLowerCase()).length }));
-  const payrollStatusRows = ["In preparation", "Approved", "Paid"].map((status) => ({ label: status, value: payrollRuns.filter((run) =>
-    status === "Paid" ? run.status === "Paid" : status === "Approved" ? ["Approved", "Locked"].includes(run.status) : !["Approved", "Locked", "Paid"].includes(run.status)
-  ).length }));
+  const payrollStatusRows = ["Processed", "Pending", "Failed"].map((status) => ({ label: status, value: payrollRuns.filter((run) => {
+    const runStatus = String(run.status || "").toLowerCase();
+    return status === "Processed" ? ["approved", "processed", "finalized", "paid"].includes(runStatus) : runStatus === status.toLowerCase();
+  }).length }));
   const moduleKpis = [
     { key: "employees", target: "organizationUsage", path: "/admin/employees", title: "Employees", value: totalEmployees, detail: "Employee records", icon: Users, tone: "blue" },
     { key: "attendance", target: "activeUsers", path: "/admin/attendance", title: "Attendance", value: presentEmployees.length, detail: "Present today", icon: UserCheck, tone: "green" },
     { key: "leave", target: "leaveManagement", path: "/admin/leaves", title: "Leave Management", value: pendingLeaveApprovals, detail: "Pending requests", icon: CalendarDays, tone: "purple" },
     { key: "payroll", target: "payrollSummary", path: "/admin/payroll", title: "Payroll", value: payrollRuns.length, detail: "Recorded payroll runs", icon: Wallet, tone: "orange" },
-    { key: "performance", target: "configurationAlerts", path: "/admin/performance", title: "Performance", value: performanceRecords.length, detail: `${completedReviews} completed, ${pendingReviews} open`, icon: CheckCircle, tone: "blue" },
+    { key: "performance", target: "configurationAlerts", path: "/admin/performance", title: "Performance", value: performanceRecords.length, detail: "Saved reviews", icon: CheckCircle, tone: "blue" },
     { key: "recentActivities", target: "recentActivities", path: "/admin/reports?section=audit", title: "Recent Activities", value: scopedAuditLogs.length, detail: "Recorded activities", icon: FileText, tone: "red" },
   ];
   const moduleDetailBlocks = {
@@ -788,7 +816,7 @@ function Dashboard() {
     activeUsers: { title: "Active Users", summary: `${activeUsers.length} active users · ${presentEmployees.length} present today`, records: activeUsers, path: "/admin/users?filter=active", icon: UserCheck, kind: "users" },
     configurationAlerts: { title: "Configuration Alerts", summary: `${configurationAlerts.length} recorded configuration events`, records: configurationAlerts, path: "/admin/reports?section=audit", icon: FileText, kind: "alerts" },
     leaveManagement: { title: "Leave Management", summary: `${pendingLeaveApprovals} pending requests`, records: currentLeaveRecords, path: "/admin/leaves/records?filter=Pending", icon: CalendarDays, kind: "leave" },
-    payrollSummary: { title: "Payroll Summary", summary: `${payrollRuns.length} recorded payroll runs`, records: payrollRuns, path: "/admin/payroll", icon: Wallet, kind: "payroll" },
+    payrollSummary: { title: "Payroll Summary", summary: `${payrollRuns.length} recorded payroll runs`, records: payrollRuns, path: "/admin/payroll/records?filter=Monthly%20Payroll", icon: Wallet, kind: "payroll" },
   };
   const selectModule = (key) => {
     setSelectedModule(key);

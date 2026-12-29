@@ -1,16 +1,16 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Building2, ChevronRight, Users } from "lucide-react";
 import { fetchDepartmentHierarchy, getFallbackDepartmentHierarchy } from "../services/departmentHierarchy";
-import { useLiveRefresh } from "../../../hooks/useLiveData.js";
 import "../style/Department.css";
 
 const routeLabels = {
   administration: "Administration Details",
   managers: "All Managers",
   manager: "Manager Details",
-  managerTeam: "Team Members",
+  managerHrs: "HR Employees",
   hr: "HR Details",
+  hrLeaders: "Team Leaders",
   teamLeader: "Team Leader Details",
   leaderEmployees: "Reporting Employees",
   departmentEmployees: "Department Employees",
@@ -69,9 +69,16 @@ function DepartmentHierarchy() {
   // Show the KPI records immediately, then replace the snapshot with fresh server data.
   const [hierarchy, setHierarchy] = useState(() => getFallbackDepartmentHierarchy());
 
-  const load = useCallback(() => fetchDepartmentHierarchy().then(setHierarchy), []);
-  useEffect(() => { load(); }, [load]);
-  useLiveRefresh(load, ["employees", "departments"]);
+  useEffect(() => {
+    let active = true;
+    fetchDepartmentHierarchy()
+      .then((data) => active && setHierarchy(data))
+      .catch((requestError) => {
+        if (!active) return;
+        console.error("Unable to load organization hierarchy from Supabase.", requestError);
+      });
+    return () => { active = false; };
+  }, []);
 
   const employees = hierarchy.employees;
 
@@ -85,19 +92,25 @@ function DepartmentHierarchy() {
   const selectedHr = employees.find((employee) => employee.id === (hrId || (filter === "hr" ? id : "")));
   const selectedLeader = employees.find((employee) => employee.id === (teamLeaderId || (filter === "teamLeader" ? id : "")));
 
-  // Everyone in a manager's or HR person's line: direct reports and the people under their team leaders.
-  const teamOf = (parentId) => employees.filter((employee) => employee.managerId === parentId);
+  const hrForManager = (parentId) => employees.filter(
+    (employee) => employee.role === "HR" && employee.managerId === parentId
+  );
+  const leadersForHr = (parentId) => employees.filter(
+    (employee) => employee.role === "Team Leader" && employee.hrId === parentId
+  );
   const managersForAdministration = (parentId) => employees.filter(
     (employee) => employee.role === "Manager" && employee.administrationId === parentId
   );
   const employeesForLeader = (parentId) => employees.filter(
-    (employee) => employee.teamLeaderId === parentId
+    (employee) => employee.role === "Employee" && employee.teamLeaderId === parentId
   );
   const counts = (person) => ({
-    team: teamOf(person.id).length,
+    hrs: hrForManager(person.id).length,
+    leaders: leadersForHr(person.id).length,
     employees: employeesForLeader(person.id).length,
   });
-  const managerOf = (person) => employees.find((item) => item.id === person.managerId);
+  const managerForHr = (person) => employees.find((item) => item.id === person.managerId);
+  const hrForLeader = (person) => employees.find((item) => item.id === person.hrId);
   const departments = hierarchy.departments;
   const selectedDepartment = departments.find((item) => String(item.id) === departmentId || item.name === departmentId);
 
@@ -115,10 +128,12 @@ function DepartmentHierarchy() {
         return managers;
       case "administration":
         return administrations;
-      case "managerTeam":
-        return teamOf(managerId);
+      case "managerHrs":
+        return hrForManager(managerId);
       case "employee":
         return selectedEmployee ? [selectedEmployee] : [];
+      case "hrLeaders":
+        return leadersForHr(hrId);
       case "leaderEmployees":
         return employeesForLeader(teamLeaderId);
       case "departmentEmployees":
@@ -128,7 +143,8 @@ function DepartmentHierarchy() {
           const withinManager = !managerId || employee.managerId === managerId;
           const withinHr = !hrId || employee.hrId === hrId;
           const withinLeader = !teamLeaderId || employee.teamLeaderId === teamLeaderId;
-          return employee.status.toLowerCase() === status.toLowerCase() &&
+          return employee.role === "Employee" &&
+            employee.status.toLowerCase() === status.toLowerCase() &&
             withinManager && withinHr && withinLeader;
         });
       case "employees":
@@ -242,7 +258,7 @@ function DepartmentHierarchy() {
   const renderDepartmentList = () => (
     <section className="department-detail-section">
       <div className="department-detail-header">
-        <div><h2>{listLabel}</h2><p>Select a department to view its Manager, HR members, Team Leaders and employees.</p></div>
+        <div><h2>{listLabel}</h2><p>Select a department to view its Manager, HR members, Team Leaders, and employees.</p></div>
       </div>
       <div className="org-person-grid">
         {listDepartments.map((item) => (
@@ -269,11 +285,9 @@ function DepartmentHierarchy() {
       <div className="department-detail-header"><div><h2>{selectedDepartment.name}</h2><p>{selectedDepartment.description || "Department reporting hierarchy"}</p></div></div>
       <div className="org-department-overview"><div><strong>{members.length}</strong><span>Total employees</span></div><div><strong>{hrs.length}</strong><span>HR members</span></div><div><strong>{leaders.length}</strong><span>Team Leaders</span></div></div>
       <h3 className="org-subheading">Department Manager</h3>
-      {manager ? renderPersonList([manager], "Manager", (person) => counts(person).team, "Team members", (person) => goTo("manager", { id: person.id }), (person) => goTo("managerTeam", { managerId: person.id })) : <p className="department-empty">No manager assigned.</p>}
+      {manager ? renderPersonList([manager], "Manager", (person) => hrForManager(person.id).length, "HR members", (person) => goTo("manager", { id: person.id }), (person) => goTo("managerHrs", { managerId: person.id })) : <p className="department-empty">No manager assigned.</p>}
       <h3 className="org-subheading">HR Members</h3>
-      {renderPersonList(hrs, "HR members", (person) => counts(person).team, "Team members", (person) => goTo("hr", { id: person.id }), (person) => goTo("managerTeam", { managerId: person.id }))}
-      <h3 className="org-subheading">All members</h3>
-      {renderEmployeeTable(members)}
+      {renderPersonList(hrs, "HR members", (person) => leadersForHr(person.id).length, "Team Leaders", (person) => goTo("hr", { id: person.id, managerId: manager?.id }), (person) => goTo("hrLeaders", { hrId: person.id, managerId: manager?.id }))}
       <h3 className="org-subheading">Team Leaders</h3>
       {renderPersonList(leaders, "Team Leaders", (person) => employeesForLeader(person.id).length, "Employees", (person) => goTo("teamLeader", { id: person.id, hrId: person.hrId, managerId: manager?.id }), (person) => goTo("leaderEmployees", { teamLeaderId: person.id, hrId: person.hrId, managerId: manager?.id }))}
     </section>;
@@ -288,17 +302,18 @@ function DepartmentHierarchy() {
             {filter === "departmentEmployees" ? `Department: ${department}` :
               filter === "employeeStatus" ? `Employment status: ${status}` :
                 filter === "administration" ? "Administration employees and their associated managers." :
-                  filter === "managers" ? "Select a manager for details, or the number to see their team." :
-                filter === "managerTeam" ? `Reporting to ${selectedManager?.name || "selected Manager"}` :
+                  filter === "managers" ? "Select a Manager or click their HR count to view reporting employees." :
+                filter === "managerHrs" ? `Reporting to ${selectedManager?.name || "selected Manager"}` :
+                  filter === "hrLeaders" ? `Reporting to ${selectedHr?.name || "selected HR"}` :
                     filter === "leaderEmployees" ? `Reporting to ${selectedLeader?.name || "selected Team Leader"}` :
                       `${listRecords.length} matching records`}
           </p>
         </div>
       </div>
       {filter === "managers" && renderPersonList(
-        listRecords, "Managers", (person) => counts(person).team, "Team members",
+        listRecords, "Managers", (person) => counts(person).hrs, "HR employees",
         (person) => goTo("manager", { id: person.id }),
-        (person) => goTo("managerTeam", { managerId: person.id })
+        (person) => goTo("managerHrs", { managerId: person.id })
       )}
       {filter === "administration" && renderAdministrationDetails()}
       {filter === "managers" && listRecords.length === 0 && (
@@ -339,7 +354,7 @@ function DepartmentHierarchy() {
           </select>
         </div>
       )}
-      {(filter === "managerTeam" || filter === "leaderEmployees" || filter === "departmentEmployees" || filter === "employeeStatus" || filter === "employees" || filter === "totalEmployees") &&
+      {(filter === "leaderEmployees" || filter === "departmentEmployees" || filter === "employeeStatus" || filter === "employees" || filter === "totalEmployees") &&
         renderEmployeeTable(visibleEmployeeRecords)}
     </section>
   );
@@ -385,10 +400,10 @@ function DepartmentHierarchy() {
         {renderPersonList(
           associatedManagers,
           "Managers",
-          (person) => counts(person).team,
-          "Team members",
+          (person) => counts(person).hrs,
+          "HR employees",
           (person) => goTo("manager", { id: person.id }),
-          (person) => goTo("managerTeam", { managerId: person.id })
+          (person) => goTo("managerHrs", { managerId: person.id })
         )}
       </>
     );
@@ -396,8 +411,7 @@ function DepartmentHierarchy() {
 
   const renderManagerDetails = () => {
     if (!selectedManager) return renderInvalid();
-    const reports = teamOf(selectedManager.id);
-    const leaders = reports.filter((person) => person.role === "Team Leader");
+    const reports = hrForManager(selectedManager.id);
     const administration = employees.find((person) => person.id === selectedManager.administrationId);
     const statusScope = { managerId: selectedManager.id };
     return (
@@ -408,19 +422,15 @@ function DepartmentHierarchy() {
           </div>
           <PersonSummary person={selectedManager} reportingManager={administration?.name} />
           <div className="org-kpi-grid">
-            <button type="button" className="department-stat-card department-stat-clickable" onClick={() => goTo("managerTeam", { managerId: selectedManager.id })}>
-              <div className="department-stat-icon"><Users size={22} /></div><div><p>Team Members</p><h2>{reports.length}</h2><span>View everyone reporting to {selectedManager.name}</span></div>
+            <button type="button" className="department-stat-card department-stat-clickable" onClick={() => goTo("managerHrs", { managerId: selectedManager.id })}>
+              <div className="department-stat-icon"><Users size={22} /></div><div><p>HR Employees</p><h2>{reports.length}</h2><span>View HR reporting to {selectedManager.name}</span></div>
             </button>
-            <StatusKpis records={reports} onSelect={(nextStatus) => goTo("employeeStatus", { ...statusScope, status: nextStatus })} />
+            <StatusKpis records={employees.filter((person) => person.role === "Employee" && person.managerId === selectedManager.id)} onSelect={(nextStatus) => goTo("employeeStatus", { ...statusScope, status: nextStatus })} />
           </div>
-          {leaders.length > 0 && <>
-            <h3 className="org-subheading">Team Leaders</h3>
-            {renderPersonList(leaders, "Team Leaders", (person) => counts(person).employees, "Employees",
-              (person) => goTo("teamLeader", { id: person.id, managerId: selectedManager.id }),
-              (person) => goTo("leaderEmployees", { teamLeaderId: person.id, managerId: selectedManager.id }))}
-          </>}
-          <h3 className="org-subheading">Everyone in this team</h3>
-          {renderEmployeeTable(reports)}
+          <h3 className="org-subheading">Reporting HR employees</h3>
+          {renderPersonList(reports, "HR employees", (person) => counts(person).leaders, "Team Leaders",
+            (person) => goTo("hr", { id: person.id, managerId: selectedManager.id }),
+            (person) => goTo("hrLeaders", { hrId: person.id, managerId: selectedManager.id }))}
         </section>
       </>
     );
@@ -428,8 +438,8 @@ function DepartmentHierarchy() {
 
   const renderHrDetails = () => {
     if (!selectedHr) return renderInvalid();
-    const reports = teamOf(selectedHr.id);
-    const parent = managerOf(selectedHr);
+    const reports = leadersForHr(selectedHr.id);
+    const parent = managerForHr(selectedHr);
     return (
       <section className="department-detail-section">
         <div className="department-detail-header">
@@ -437,13 +447,15 @@ function DepartmentHierarchy() {
         </div>
         <PersonSummary person={selectedHr} reportingManager={parent?.name} />
         <div className="org-kpi-grid">
-          <button type="button" className="department-stat-card department-stat-clickable" onClick={() => goTo("managerTeam", { managerId: selectedHr.id })}>
-            <div className="department-stat-icon active-icon"><Users size={22} /></div><div><p>Team Members</p><h2>{reports.length}</h2><span>View everyone reporting to {selectedHr.name}</span></div>
+          <button type="button" className="department-stat-card department-stat-clickable" onClick={() => goTo("hrLeaders", { hrId: selectedHr.id, managerId: parent?.id })}>
+            <div className="department-stat-icon active-icon"><Users size={22} /></div><div><p>Team Leaders</p><h2>{reports.length}</h2><span>View Team Leaders reporting to {selectedHr.name}</span></div>
           </button>
-          <StatusKpis records={reports} onSelect={(nextStatus) => goTo("employeeStatus", { managerId: selectedHr.id, status: nextStatus })} />
+          <StatusKpis records={employees.filter((person) => person.role === "Employee" && person.hrId === selectedHr.id)} onSelect={(nextStatus) => goTo("employeeStatus", { managerId: parent?.id, hrId: selectedHr.id, status: nextStatus })} />
         </div>
-        <h3 className="org-subheading">Everyone in this team</h3>
-        {renderEmployeeTable(reports)}
+        <h3 className="org-subheading">Reporting Team Leaders</h3>
+        {renderPersonList(reports, "Team Leaders", (person) => counts(person).employees, "Employees",
+          (person) => goTo("teamLeader", { id: person.id, managerId: parent?.id, hrId: selectedHr.id }),
+          (person) => goTo("leaderEmployees", { teamLeaderId: person.id, managerId: parent?.id, hrId: selectedHr.id }))}
       </section>
     );
   };
@@ -451,18 +463,19 @@ function DepartmentHierarchy() {
   const renderLeaderDetails = () => {
     if (!selectedLeader) return renderInvalid();
     const reports = employeesForLeader(selectedLeader.id);
-    const parentManager = managerOf(selectedLeader);
+    const parentHr = hrForLeader(selectedLeader);
+    const parentManager = parentHr && managerForHr(parentHr);
     return (
       <section className="department-detail-section">
         <div className="department-detail-header">
           <div><h2>{selectedLeader.name}</h2><p>Team Leader · {selectedLeader.designation}</p></div>
         </div>
-        <PersonSummary person={selectedLeader} reportingManager={parentManager?.name} />
+        <PersonSummary person={selectedLeader} reportingManager={parentHr?.name} />
         <div className="org-kpi-grid">
-          <button type="button" className="department-stat-card department-stat-clickable" onClick={() => goTo("leaderEmployees", { teamLeaderId: selectedLeader.id, managerId: parentManager?.id })}>
+          <button type="button" className="department-stat-card department-stat-clickable" onClick={() => goTo("leaderEmployees", { teamLeaderId: selectedLeader.id, managerId: parentManager?.id, hrId: parentHr?.id })}>
             <div className="department-stat-icon employee-icon"><Users size={22} /></div><div><p>Employees</p><h2>{reports.length}</h2><span>View employees reporting to {selectedLeader.name}</span></div>
           </button>
-          <StatusKpis records={reports} onSelect={(nextStatus) => goTo("employeeStatus", { managerId: parentManager?.id, teamLeaderId: selectedLeader.id, status: nextStatus })} />
+          <StatusKpis records={reports} onSelect={(nextStatus) => goTo("employeeStatus", { managerId: parentManager?.id, hrId: parentHr?.id, teamLeaderId: selectedLeader.id, status: nextStatus })} />
         </div>
         <h3 className="org-subheading">Reporting Employees</h3>
         {renderEmployeeTable(reports)}
@@ -473,16 +486,17 @@ function DepartmentHierarchy() {
   const renderEmployeeDetails = () => {
     if (!selectedEmployee) return renderInvalid();
     const teamLeader = employees.find((person) => person.id === selectedEmployee.teamLeaderId);
-    const manager = employees.find((person) => person.id === selectedEmployee.managerId);
+    const hr = employees.find((person) => person.id === (selectedEmployee.hrId || teamLeader?.hrId));
+    const manager = employees.find((person) => person.id === (selectedEmployee.managerId || hr?.managerId));
     return (
       <section className="department-detail-section">
         <div className="department-detail-header">
           <div><h2>{selectedEmployee.name}</h2><p>{selectedEmployee.role} · {selectedEmployee.designation}</p></div>
         </div>
-        <PersonSummary person={selectedEmployee} reportingManager={manager?.name} />
+        <PersonSummary person={selectedEmployee} reportingManager={teamLeader?.name} />
         <div className="org-person-summary org-employee-hierarchy-summary">
           <dl>
-            <div><dt>Team Leader</dt><dd>{teamLeader?.name || "Not provided"}</dd></div>
+            <div><dt>Reporting HR</dt><dd>{hr?.name || "Not provided"}</dd></div>
             <div><dt>Reporting Manager</dt><dd>{manager?.name || "Not provided"}</dd></div>
           </dl>
         </div>

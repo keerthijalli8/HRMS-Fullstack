@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { apiClient, getStoredToken, hasBackendSession } from "../../../api/index.js";
+import { apiClient, hasBackendSession } from "../../../api/index.js";
 import { subscribeLiveSync } from "../../../services/liveSync.js";
 import "../style/Leaves.css";
 import {
@@ -16,7 +16,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { useKpiFilter, useKpiNavigation } from "../hooks/useKpiNavigation";
-import useEmployeeRecords from "../hooks/useEmployeeRecords";
+import { readEmployeeRecords } from "../services/employeeRecords";
 import { initialLeaveData } from "../data/leaveData";
 
 // Convert "10 Nov 2026" into a JavaScript Date
@@ -48,7 +48,7 @@ function Leaves() {
   const [search] = useState("");
   const [filter, setFilter] = useKpiFilter("All");
   const [selectedLeave, setSelectedLeave] = useState(null);
-  const employees = useEmployeeRecords();
+  const [employees] = useState(() => readEmployeeRecords());
   const [leaveFormModal, setLeaveFormModal] = useState(null);
   const [leaveBusy, setLeaveBusy] = useState(false);
 
@@ -89,7 +89,7 @@ function Leaves() {
               employeeId: r.employeeId,
               name: r.employeeName || r.employeeId,
               role: r.role || "Employee",
-              department: r.department || "",
+              department: r.department || "Engineering",
               leaveType: r.leaveType,
               from: r.startDate,
               to: r.endDate,
@@ -99,9 +99,8 @@ function Leaves() {
               approvedBy: r.status === "Approved" ? (r.reviewedBy || "Admin") : null,
               rejectedBy: r.status === "Rejected" ? (r.reviewedBy || "Admin") : null,
               rejectionReason: r.status === "Rejected" ? (r.reviewComment || "Rejected") : "",
-              appliedDate: r.submittedDate || String(r.createdAt || "").slice(0, 10),
-              approvalDate: r.status === "Approved" ? String(r.reviewedAt || "").slice(0, 10) : "",
-              rejectionDate: r.status === "Rejected" ? String(r.reviewedAt || "").slice(0, 10) : "",
+              approvalDate: r.createdAt || "",
+              rejectionDate: r.createdAt || "",
             }));
             setLeaveData(mapped);
           })
@@ -163,9 +162,7 @@ function Leaves() {
       try {
         await apiClient.patch(`/v1/leaves/${encodeURIComponent(item.id)}/review`, { status: nextStatus, comment });
       } catch (error) {
-        // Do not show a decision that was not saved.
-        window.alert(error?.message || "Could not save the leave decision. Please try again.");
-        return;
+        console.warn("Unable to update leave review in backend:", error);
       }
     }
     const nowIso = new Date().toISOString().slice(0, 10);
@@ -196,8 +193,7 @@ function Leaves() {
       try {
         await apiClient.delete(`/v1/leaves/${encodeURIComponent(item.id)}`);
       } catch (error) {
-        window.alert(error?.message || "Could not delete the leave request. Please try again.");
-        return;
+        console.warn("Unable to delete leave in backend:", error);
       }
     }
     setLeaveData((current) => current.filter((entry) => entry.id !== item.id));
@@ -223,7 +219,7 @@ function Leaves() {
             days,
             reason: leaveFormModal.reason,
             status: leaveFormModal.status,
-          });
+          }).catch(() => {});
         }
         setLeaveData((current) =>
           current.map((entry) =>
@@ -250,7 +246,7 @@ function Leaves() {
             endDate: leaveFormModal.to,
             days,
             reason: leaveFormModal.reason || "Added by Admin",
-          });
+          }).catch(() => null);
           if (res?.id) createdId = res.id;
         }
         const createdEntry = {
@@ -270,8 +266,6 @@ function Leaves() {
         setLeaveData((current) => [createdEntry, ...current]);
       }
       setLeaveFormModal(null);
-    } catch (error) {
-      window.alert(error?.message || "The leave request was not saved. Please try again.");
     } finally {
       setLeaveBusy(false);
     }

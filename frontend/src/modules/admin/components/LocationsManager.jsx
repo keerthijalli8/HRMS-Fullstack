@@ -1,7 +1,6 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Building2, Edit3, Eye, Layers, MapPin, Plus, Save, Trash2, Upload, X } from "lucide-react";
 import { apiClient, hasBackendSession } from "../../../api/index.js";
-import { useLiveRefresh } from "../../../hooks/useLiveData.js";
 
 const EMPTY_LOCATION = {
   id: "",
@@ -39,12 +38,12 @@ export function LocationsManager({ onLocationsChange }) {
   const [floorTargetLocId, setFloorTargetLocId] = useState("");
   const [saving, setSaving] = useState(false);
 
-  const loadLocations = useCallback(async ({ silent = false } = {}) => {
+  const loadLocations = useCallback(async () => {
     if (!hasBackendSession()) {
       setLoading(false);
       return;
     }
-    if (!silent) setLoading(true);
+    setLoading(true);
     setError("");
     try {
       const res = await apiClient.get("/v1/organization/locations");
@@ -58,7 +57,9 @@ export function LocationsManager({ onLocationsChange }) {
     }
   }, [onLocationsChange]);
 
-  useLiveRefresh(loadLocations, ["organization", "settings"]);
+  useEffect(() => {
+    loadLocations();
+  }, [loadLocations]);
 
   const handleImageUpload = (event) => {
     const file = event.target.files?.[0];

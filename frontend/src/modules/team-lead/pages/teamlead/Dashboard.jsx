@@ -113,9 +113,12 @@ const BODY_FONT = "var(--font-primary, 'Inter', Arial, Helvetica, sans-serif)";
 const DATA_FONT = "var(--font-primary, 'Inter', Arial, Helvetica, sans-serif)";
 
 const PANEL_CLASS = `
-  glass-card !p-3.5 sm:!p-4
-  flex min-w-0 min-h-[190px] sm:min-h-[220px]
-  flex-col !rounded-xl
+  glass-card !p-4 sm:!p-5
+  flex min-w-0 min-h-[260px] h-full
+  flex-col !rounded-2xl border border-line/80
+  bg-surface shadow-[0_1px_3px_rgba(15,23,42,0.05)]
+  transition-shadow duration-200
+  hover:shadow-[0_6px_18px_rgba(15,23,42,0.07)]
   font-body
 `;
 
@@ -123,10 +126,11 @@ const PRIMARY_BUTTON = `
   inline-flex items-center justify-center
   gap-1.5 rounded-lg bg-accent
   px-3.5 py-2 text-[12px]
-  font-body font-medium text-on-accent
+  font-body font-semibold text-on-accent
   shadow-sm cursor-pointer
   transition hover:brightness-105
   active:scale-[0.98]
+  focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40
   disabled:opacity-50
 `;
 
@@ -134,32 +138,33 @@ const SECONDARY_BUTTON = `
   inline-flex items-center justify-center
   gap-1.5 rounded-lg
   border border-line
-  bg-surface2
+  bg-surface
   px-3.5 py-2 text-[12px]
   font-body font-medium text-ink
-  shadow-sm cursor-pointer
+  shadow-[0_1px_2px_rgba(15,23,42,0.04)] cursor-pointer
   transition
-  hover:border-accent/60
-  hover:bg-surface
+  hover:border-accent/50
+  hover:bg-surface2
   active:scale-[0.98]
+  focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30
   disabled:opacity-50
 `;
 
 const SMALL_ACTION = `
   inline-flex items-center justify-center
-  gap-1 rounded-md px-2.5 py-1
-  text-[11px] font-body font-medium
-  cursor-pointer transition disabled:opacity-50
+  gap-1 rounded-lg px-2.5 py-1.5
+  text-[11px] font-body font-semibold
+  cursor-pointer transition active:scale-[0.98] disabled:opacity-50
 `;
 
 const SECTION_HEADING = `
   section-heading
-  font-display text-[18px] sm:text-[20px]
-  font-semibold text-ink
+  font-display text-[17px] sm:text-[18px]
+  font-semibold tracking-[-0.015em] text-ink
 `;
 
 const METRIC_NUMBER = `
-  font-display text-[clamp(20px,2.2vw,28px)]
+  font-display text-[clamp(22px,2.2vw,28px)]
   font-bold leading-none
   tracking-tight tabular-nums
 `;
@@ -470,15 +475,15 @@ const CardHeader = ({
 }) => (
   <div className="
     flex flex-wrap items-start
-    justify-between gap-x-2 gap-y-1
-    border-b border-line/60 pb-2.5
+    justify-between gap-x-2.5 gap-y-1.5
+    border-b border-line/70 pb-3
   ">
     <div className="min-w-0 flex-1">
       <h3
         className="
           card-heading
-          font-body text-[18px]
-          font-semibold leading-snug text-ink
+          font-body text-[15px]
+          font-semibold leading-snug tracking-[-0.01em] text-ink
         "
         style={{
           fontFamily: BODY_FONT
@@ -489,7 +494,7 @@ const CardHeader = ({
 
       {subtitle && (
         <p className="
-          mt-0.5 font-body text-[11px]
+          mt-0.5 font-body text-[11.5px]
           font-normal leading-normal text-muted
         ">
           {subtitle}
@@ -503,18 +508,18 @@ const CardHeader = ({
         onClick={onAction}
         className="
           inline-flex shrink-0 items-center
-          gap-1 rounded-lg border border-line
-          bg-surface2 px-2.5 py-1
-          font-body text-[11px] font-medium
-          text-accent shadow-sm cursor-pointer
-          transition hover:border-accent/60 hover:bg-surface
+          gap-1 rounded-lg border border-line/90
+          bg-surface2/80 px-2.5 py-1.5
+          font-body text-[11px] font-semibold
+          text-accent cursor-pointer
+          transition hover:border-accent/50 hover:bg-surface2
         "
       >
         {actionLabel}
 
         <ArrowRight
-          size={13}
-          strokeWidth={1.8}
+          size={12}
+          strokeWidth={2}
         />
       </button>
     )}
@@ -534,24 +539,66 @@ const EmptyState = ({
   <div className="
     flex flex-1 flex-col
     items-center justify-center
-    gap-2 px-2 py-5
+    gap-2.5 rounded-xl border border-dashed border-line/80
+    bg-surface2/35 px-4 py-6 my-1
     text-center
   ">
     {Icon && (
-      <Icon
-        size={24}
-        strokeWidth={1.5}
-        className="text-muted opacity-65"
-      />
+      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-surface border border-line/70 text-muted shadow-sm">
+        <Icon
+          size={18}
+          strokeWidth={1.7}
+        />
+      </div>
     )}
 
     <p className="
-      max-w-[220px]
-      font-body text-[12px] font-normal
+      max-w-[230px]
+      font-body text-[12px] font-medium
       leading-relaxed text-muted
     ">
       {message}
     </p>
+  </div>
+);
+
+// ============================================================
+// ENTERPRISE SKELETON LOADER
+// ============================================================
+
+const DashboardSkeleton = () => (
+  <div className="space-y-5 animate-pulse" aria-label="Loading Team Lead dashboard">
+    <div className="rounded-2xl border border-line bg-surface p-6">
+      <div className="h-3 w-40 rounded bg-surface2" />
+      <div className="mt-3 h-7 w-72 max-w-full rounded bg-surface2" />
+      <div className="mt-2 h-3.5 w-96 max-w-full rounded bg-surface2" />
+      <div className="mt-5 flex flex-wrap gap-2">
+        <div className="h-9 w-36 rounded-lg bg-surface2" />
+        <div className="h-9 w-32 rounded-lg bg-surface2" />
+        <div className="h-9 w-32 rounded-lg bg-surface2" />
+      </div>
+    </div>
+    <div className="grid grid-cols-1 min-[360px]:grid-cols-2 lg:grid-cols-4 gap-3.5">
+      {Array.from({ length: 8 }).map((_, idx) => (
+        <div key={idx} className="h-24 rounded-2xl border border-line bg-surface p-4">
+          <div className="h-2.5 w-24 rounded bg-surface2" />
+          <div className="mt-3 h-6 w-14 rounded bg-surface2" />
+          <div className="mt-2 h-2.5 w-32 rounded bg-surface2" />
+        </div>
+      ))}
+    </div>
+    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+      {Array.from({ length: 6 }).map((_, idx) => (
+        <div key={idx} className="h-64 rounded-2xl border border-line bg-surface p-5">
+          <div className="h-4 w-40 rounded bg-surface2" />
+          <div className="mt-4 space-y-3">
+            <div className="h-10 rounded-lg bg-surface2" />
+            <div className="h-10 rounded-lg bg-surface2" />
+            <div className="h-10 rounded-lg bg-surface2" />
+          </div>
+        </div>
+      ))}
+    </div>
   </div>
 );
 
@@ -1315,49 +1362,69 @@ const TeamLeadDashboard = () => {
   // DASHBOARD UI
   // ==========================================================
 
+  if (isLoading && !activeTeamMembers.length) {
+    return <DashboardSkeleton />;
+  }
+
   return (
     <div
-      className="space-y-4 font-body"
+      className="space-y-5 font-body"
       style={{ fontFamily: BODY_FONT }}
     >
+      {/* FRIENDLY ERROR BANNER (NEVER EXPOSES RAW STACK TRACES) */}
+      {loadError && (
+        <div
+          role="alert"
+          className="flex items-start gap-3 rounded-xl border border-bad/30 bg-bad/10 px-4 py-3 text-xs text-bad"
+        >
+          <AlertCircle size={16} className="mt-0.5 shrink-0" />
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold">Unable to refresh some team data</p>
+            <p className="mt-0.5 text-[11.5px] opacity-90">
+              {typeof loadError === 'string'
+                ? loadError
+                : 'Please check your connection and try refreshing the page.'}
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* ====================================================
-          GREETING AND PROJECT OVERVIEW BOX
+          EXECUTIVE WELCOME HEADER & PROJECT SUMMARY
       ==================================================== */}
 
       <section className="
-        glass-card !p-4 sm:!p-5
-        relative overflow-hidden !rounded-xl
+        relative overflow-hidden rounded-2xl border border-line/90
+        bg-surface p-5 sm:p-6
+        shadow-[0_1px_3px_rgba(15,23,42,0.05)]
       ">
         <div
           className="
             pointer-events-none absolute
-            -right-20 -top-20 h-64 w-64
-            rounded-full blur-3xl
+            inset-x-0 top-0 h-[3px]
           "
           style={{
-            backgroundColor: 'rgba(110,231,208,0.04)'
+            background: 'linear-gradient(90deg, var(--accent, #0f766e) 0%, var(--info, #0284c7) 100%)'
           }}
         />
 
         <div className="
           relative z-10 grid items-center
-          grid-cols-1 gap-4
-          lg:grid-cols-[minmax(0,1fr)_235px]
+          grid-cols-1 gap-5
+          lg:grid-cols-[minmax(0,1fr)_270px]
         ">
 
           {/* WELCOME SECTION */}
 
-          <div className="min-w-0 space-y-2.5">
+          <div className="min-w-0 space-y-3">
             <div className="
               flex flex-wrap items-center
-              gap-x-2.5 gap-y-1
-              font-body text-[11px] text-muted
+              gap-2 font-body text-[11.5px] text-muted
             ">
-              <span className="inline-flex items-center gap-1">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface2/80 px-2.5 py-1 font-medium text-ink">
                 <MapPin
-                  size={14}
-                  strokeWidth={1.7}
+                  size={13}
+                  strokeWidth={1.8}
                   className="text-accent"
                 />
                 {currentUser?.location ||
@@ -1365,47 +1432,45 @@ const TeamLeadDashboard = () => {
                   'Team Lead Portal'}
               </span>
 
-              <span className="text-muted opacity-60">·</span>
-
               <span className="
                 dashboard-date
-                inline-flex items-center gap-1
-                font-data text-[11px]
-                font-bold tracking-wide
+                inline-flex items-center gap-1.5 rounded-full border border-line bg-surface2/80
+                px-2.5 py-1 font-data text-[11px] font-semibold text-muted
               ">
                 <CalendarDays
-                  size={13}
-                  strokeWidth={1.7}
+                  size={12}
+                  strokeWidth={1.8}
                   className="text-muted"
                 />
                 {formatDate(today)}
               </span>
+
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-good/25 bg-good/10 px-2.5 py-1 text-[11px] font-semibold text-good">
+                <span className="h-1.5 w-1.5 rounded-full bg-good" />
+                {presentToday}/{totalMembers} Present
+              </span>
             </div>
 
-            <h2
-              className="
-                welcome-heading
-                font-display text-[clamp(20px,4.2vw,28px)]
-                font-extrabold
-                leading-tight tracking-tight
-                text-ink break-words
-              "
-              style={{
-                fontFamily: DISPLAY_FONT,
-                fontWeight: 800,
-                letterSpacing: '-0.03em'
-              }}
-            >
-              {getGreeting(now)}, {firstName || 'Team Lead'}!
-            </h2>
+            <div>
+              <h2
+                className="
+                  welcome-heading
+                  font-display text-[clamp(22px,3vw,28px)]
+                  font-bold leading-tight tracking-[-0.025em]
+                  text-ink break-words
+                "
+                style={{ fontFamily: DISPLAY_FONT }}
+              >
+                {getGreeting(now)}, {firstName || 'Team Lead'}
+              </h2>
 
-            <p className="
-              max-w-2xl font-body text-[12.5px]
-              font-normal leading-relaxed
-              text-muted
-            ">
-              Here is your team's latest attendance, approvals, projects and task overview.
-            </p>
+              <p className="
+                mt-1 max-w-2xl font-body text-[13px]
+                font-normal leading-relaxed text-muted
+              ">
+                Monitor live team attendance, review pending requests, and track active projects and tasks in one place.
+              </p>
+            </div>
 
             <div className="
               grid grid-cols-1 min-[480px]:flex min-[480px]:flex-wrap min-[480px]:items-center
@@ -1414,23 +1479,15 @@ const TeamLeadDashboard = () => {
               <button
                 type="button"
                 onClick={() =>
-                  navigate('/team-lead/calendar?view=team')
-                }
-                className={SECONDARY_BUTTON}
-              >
-                <CalendarDays size={14} strokeWidth={1.7} className="text-accent" />
-                Team Calendar
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
                   navigate('/team-lead/approvals')
                 }
                 className={PRIMARY_BUTTON}
               >
-                <CheckCircle size={14} strokeWidth={1.7} />
-                Review Approvals ({pendingApprovalsCount})
+                <CheckCircle size={14} strokeWidth={1.9} />
+                Review Approvals
+                <span className="ml-0.5 rounded-full bg-white/20 px-1.5 py-0.5 text-[10.5px] font-bold tabular-nums">
+                  {pendingApprovalsCount}
+                </span>
               </button>
 
               <button
@@ -1440,7 +1497,7 @@ const TeamLeadDashboard = () => {
                 }
                 className={SECONDARY_BUTTON}
               >
-                <Clock size={14} strokeWidth={1.7} className="text-accent" />
+                <Clock size={14} strokeWidth={1.8} className="text-accent" />
                 Team Attendance
               </button>
 
@@ -1451,13 +1508,24 @@ const TeamLeadDashboard = () => {
                 }
                 className={SECONDARY_BUTTON}
               >
-                <CheckSquare size={14} strokeWidth={1.7} className="text-accent2" />
+                <CheckSquare size={14} strokeWidth={1.8} className="text-info" />
                 Active Tasks ({activeTasksCount})
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  navigate('/team-lead/calendar?view=team')
+                }
+                className={SECONDARY_BUTTON}
+              >
+                <CalendarDays size={14} strokeWidth={1.8} className="text-muted" />
+                Team Calendar
               </button>
             </div>
           </div>
 
-          {/* PROJECT OVERVIEW BOX */}
+          {/* PROJECT OVERVIEW CARD */}
 
           <button
             type="button"
@@ -1465,57 +1533,46 @@ const TeamLeadDashboard = () => {
               navigate('/team-lead/projects')
             }
             className="
-              w-full min-w-0 text-left
-              rounded-xl border border-line
-              bg-surface2/70 p-3.5
-              shadow-sm cursor-pointer
+              group w-full min-w-0 text-left
+              rounded-xl border border-line/90
+              bg-surface2/55 p-4
+              shadow-[0_1px_2px_rgba(15,23,42,0.03)] cursor-pointer
               transition
-              hover:border-accent/60
+              hover:border-accent/50
               hover:bg-surface2
               active:scale-[0.99]
             "
           >
-            <div className="flex items-center gap-2">
-              <FolderKanban
-                size={16}
-                strokeWidth={1.7}
-                className="text-accent"
-              />
-
-              <span className="
-                flex-1 font-body text-[13px]
-                font-medium text-ink
-              ">
-                Project Overview
-              </span>
-
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-line/70">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent border border-accent/20">
+                  <FolderKanban size={15} strokeWidth={1.8} />
+                </span>
+                <span className="font-body text-[13px] font-semibold text-ink truncate">
+                  Project Overview
+                </span>
+              </div>
               <ArrowRight
-                size={15}
-                className="text-accent"
+                size={14}
+                className="shrink-0 text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-accent"
               />
             </div>
 
             <div className="mt-3.5 grid grid-cols-2 gap-3">
               <div className="min-w-0">
                 <p
-                  className={`${METRIC_NUMBER} text-accent`}
+                  className={`${METRIC_NUMBER} text-ink`}
                   style={{ fontFamily: DATA_FONT }}
                 >
                   {totalProjectsCount}
                 </p>
 
-                <p className="
-                  mt-1.5 font-body text-[11px]
-                  font-normal text-muted
-                ">
+                <p className="mt-1 font-body text-[11px] font-medium text-muted">
                   Total Projects
                 </p>
               </div>
 
-              <div className="
-                min-w-0 border-l
-                border-line pl-3
-              ">
+              <div className="min-w-0 border-l border-line/80 pl-3">
                 <p
                   className={`${METRIC_NUMBER} text-good`}
                   style={{ fontFamily: DATA_FONT }}
@@ -1523,10 +1580,7 @@ const TeamLeadDashboard = () => {
                   {activeProjectsCount}
                 </p>
 
-                <p className="
-                  mt-1.5 font-body text-[11px]
-                  font-normal text-muted
-                ">
+                <p className="mt-1 font-body text-[11px] font-medium text-muted">
                   Active Projects
                 </p>
               </div>
@@ -1541,36 +1595,33 @@ const TeamLeadDashboard = () => {
 
       <section
         aria-label="Dashboard KPI overview"
-        className="space-y-2.5"
+        className="space-y-3"
       >
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
             <h2
               className={SECTION_HEADING}
-              style={{
-                fontFamily: DISPLAY_FONT,
-                fontWeight: 600
-              }}
+              style={{ fontFamily: DISPLAY_FONT }}
             >
-              Team Overview
+              Key Team Metrics
             </h2>
 
-            <p className="
-              font-body text-[11px]
-              font-normal text-muted
-            ">
-              Key workforce and operational metrics
+            <p className="font-body text-[12px] font-normal text-muted">
+              {relationshipSubtitle} · Live attendance, approvals, tasks, and score
             </p>
           </div>
 
-          
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 text-[11px] font-semibold text-muted shadow-sm tabular-nums">
+            <AlertCircle size={12} className="text-warn" />
+            {pendingApprovalsCount} pending approval{pendingApprovalsCount === 1 ? '' : 's'}
+          </span>
         </div>
 
         <div className="
           grid grid-cols-1
           min-[360px]:grid-cols-2
           lg:grid-cols-4
-          gap-3 items-stretch
+          gap-3.5 items-stretch
         ">
           {kpiCards.map(card => (
             <KPICard
@@ -1579,8 +1630,6 @@ const TeamLeadDashboard = () => {
             />
           ))}
         </div>
-
-        
       </section>
 
       {/* ====================================================
@@ -1588,30 +1637,26 @@ const TeamLeadDashboard = () => {
       ==================================================== */}
 
       <section className="space-y-3">
-        <div>
-          <h2
-            className={SECTION_HEADING}
-            style={{
-              fontFamily: DISPLAY_FONT,
-              fontWeight: 600
-            }}
-          >
-            Workspace Overview
-          </h2>
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2
+              className={SECTION_HEADING}
+              style={{ fontFamily: DISPLAY_FONT }}
+            >
+              Workspace Overview
+            </h2>
 
-          <p className="
-            font-body text-[11px]
-            font-normal text-muted
-          ">
-            Monitor attendance, requests and team updates
-          </p>
+            <p className="font-body text-[12px] font-normal text-muted">
+              Monitor attendance distribution, pending requests, team roster, and updates
+            </p>
+          </div>
         </div>
 
         <div className="
           grid grid-cols-1
           md:grid-cols-2
           xl:grid-cols-3
-          gap-3.5 items-stretch
+          gap-4 items-stretch
         ">
 
           {/* 1. TEAM ATTENDANCE */}
@@ -1626,32 +1671,34 @@ const TeamLeadDashboard = () => {
               }
             />
 
-            <div className="mt-3 flex-1 space-y-3">
+            <div className="mt-4 flex flex-1 flex-col justify-between gap-4">
               <div className="flex items-end justify-between gap-2">
                 <div>
                   <div className={`${METRIC_NUMBER} text-good`}>
                     {attendancePercentage === '—'
-                      ? 'Not available'
+                      ? '—'
                       : `${attendancePercentage}%`}
                   </div>
 
-                  <p className="mt-1 font-body text-[11px] text-muted">
-                    Recorded attendance
+                  <p className="mt-1 font-body text-[11.5px] text-muted">
+                    {attendancePercentage === '—'
+                      ? 'No attendance records yet'
+                      : 'Recorded attendance rate'}
                   </p>
                 </div>
 
                 <span className="
-                  font-data text-[11px]
-                  font-bold text-muted tabular-nums
+                  rounded-full border border-line bg-surface2 px-2.5 py-1
+                  font-data text-[11px] font-semibold text-ink tabular-nums
                 ">
                   {presentToday}/{totalMembers} Present
                 </span>
               </div>
 
               <div className="
-                flex h-2.5 overflow-hidden
+                flex h-3 overflow-hidden
                 rounded-full bg-surface2
-                border border-line
+                border border-line/70
               ">
                 {attendanceBreakdown.map(item => (
                   <div
@@ -1667,30 +1714,31 @@ const TeamLeadDashboard = () => {
 
               <div className="
                 grid grid-cols-1 sm:grid-cols-2
-                gap-x-3 gap-y-2
+                gap-2
               ">
                 {attendanceBreakdown.map(item => (
                   <div
                     key={item.label}
                     className="
-                      flex min-w-0 items-center gap-1.5
+                      flex min-w-0 items-center gap-2 rounded-lg
+                      border border-line/60 bg-surface2/45 px-2.5 py-2
                       font-body text-[11px] text-muted
                     "
                   >
                     <span className={`
-                      h-1.5 w-1.5 shrink-0
+                      h-2 w-2 shrink-0
                       rounded-full ${item.color}
                     `} />
 
                     <span
                       title={item.label}
-                      className="min-w-0 flex-1 truncate"
+                      className="min-w-0 flex-1 truncate font-medium"
                     >
                       {item.label}
                     </span>
 
                     <span className="
-                      shrink-0 font-data font-bold
+                      shrink-0 font-data text-[12px] font-bold
                       text-ink tabular-nums
                     ">
                       {item.value}
@@ -1706,70 +1754,48 @@ const TeamLeadDashboard = () => {
           <section className={PANEL_CLASS}>
             <CardHeader
               title="Pending Approvals"
-              subtitle={`${pendingApprovalsCount} requests awaiting action`}
+              subtitle={`${pendingApprovalsCount} request${pendingApprovalsCount === 1 ? '' : 's'} awaiting action`}
               actionLabel="View All"
               onAction={() =>
                 navigate('/team-lead/approvals')
               }
             />
 
-            <div className="mt-1.5 flex flex-1 flex-col">
-              <div className="divide-y divide-line/50">
-                {pendingApprovals.length === 0 ? (
-                  <EmptyState
-                    icon={CheckCircle}
-                    message="All caught up — no pending team approvals."
-                  />
-                ) : (
-                  pendingApprovals.slice(0, 3).map(approval => (
+            <div className="mt-3 flex flex-1 flex-col gap-2.5">
+              {pendingApprovals.length === 0 ? (
+                <EmptyState
+                  icon={CheckCircle}
+                  message="All caught up — no pending team approvals."
+                />
+              ) : (
+                pendingApprovals.slice(0, 3).map(approval => (
                   <div
                     key={approval.id}
-                    className="space-y-2 py-2.5"
+                    className="rounded-xl border border-line/70 bg-surface2/40 p-3 space-y-2.5 transition hover:border-line"
                   >
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex items-start gap-2.5">
                       <Avatar
                         name={approval.employeeName}
                         size="xs"
                       />
 
                       <div className="min-w-0 flex-1">
-                        <p className="
-                          truncate font-body
-                          text-[13px] font-medium text-ink
-                        ">
-                          {approval.employeeName}
-                        </p>
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <p className="truncate font-body text-[13px] font-semibold text-ink">
+                            {approval.employeeName}
+                          </p>
+                          <span className="shrink-0 rounded-full border border-warn/25 bg-warn/10 px-2 py-0.5 text-[10px] font-semibold text-warn">
+                            {approval.requestType || approval.category}
+                          </span>
+                        </div>
 
-                        <p className="
-                          mt-0.5 font-body text-[11px]
-                          text-muted truncate
-                        ">
-                          {approval.requestType}
-                          {' · '}
+                        <p className="mt-0.5 font-body text-[11px] text-muted truncate">
                           {formatDateRange(approval.fromDate, approval.toDate)}
                         </p>
                       </div>
                     </div>
 
-                    <div className="
-                      flex flex-wrap items-center
-                      gap-1.5 pl-8
-                    ">
-                      <button
-                        type="button"
-                        disabled={isSubmitting}
-                        onClick={() =>
-                          setDirectDecision({
-                            approval,
-                            action: 'approved'
-                          })
-                        }
-                        className={`${SMALL_ACTION} border border-good/30 bg-good/15 text-good hover:bg-good/25`}
-                      >
-                        <CheckCircle size={12} />
-                        Approve
-                      </button>
-
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1 border-t border-line/50">
                       <button
                         type="button"
                         disabled={isSubmitting}
@@ -1779,15 +1805,29 @@ const TeamLeadDashboard = () => {
                             action: 'rejected'
                           })
                         }
-                        className={`${SMALL_ACTION} border border-bad/30 bg-bad/10 text-bad hover:bg-bad/20`}
+                        className={`${SMALL_ACTION} border border-bad/30 bg-surface text-bad hover:bg-bad/10`}
                       >
                         Reject
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isSubmitting}
+                        onClick={() =>
+                          setDirectDecision({
+                            approval,
+                            action: 'approved'
+                          })
+                        }
+                        className={`${SMALL_ACTION} bg-good text-white hover:brightness-105 shadow-sm`}
+                      >
+                        <CheckCircle size={12} />
+                        Approve
                       </button>
                     </div>
                   </div>
                 ))
-                )}
-              </div>
+              )}
             </div>
           </section>
 
@@ -1804,7 +1844,7 @@ const TeamLeadDashboard = () => {
             />
 
             <div className="
-              mt-2 flex flex-1 flex-col
+              mt-3 flex flex-1 flex-col
               justify-center min-w-0
             ">
               {weeklyAttendance.length === 0 ? (
@@ -1813,23 +1853,23 @@ const TeamLeadDashboard = () => {
                   message="No attendance trend records logged in the last 7 days."
                 />
               ) : (
-                <SparkLineChart
-                  data={
-                    weeklyAttendance.length
-                      ? weeklyAttendance.map((d) => d.percentage)
-                      : []
-                  }
-                  labels={
-                    weeklyAttendance.length
-                      ? weeklyAttendance.map((d) => d.label)
-                      : []
-                  }
-                  height={145}
-                  minVal={0}
-                  maxVal={100}
-                  title="Recorded Attendance"
-                  unit="%"
-                />
+                <div className="rounded-xl border border-line/60 bg-surface2/35 p-3">
+                  <div className="mb-2 flex items-center justify-between text-[11px] text-muted">
+                    <span className="font-medium">Daily Attendance Rate (%)</span>
+                    <span className="font-data font-semibold text-ink tabular-nums">
+                      {weeklyAttendance.length} day{weeklyAttendance.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                  <SparkLineChart
+                    data={weeklyAttendance.map((d) => d.percentage)}
+                    labels={weeklyAttendance.map((d) => d.label)}
+                    height={155}
+                    minVal={0}
+                    maxVal={100}
+                    title="Recorded Attendance"
+                    unit="%"
+                  />
+                </div>
               )}
             </div>
           </section>
@@ -1839,22 +1879,21 @@ const TeamLeadDashboard = () => {
           <section className={PANEL_CLASS}>
             <CardHeader
               title="Team Members"
-              subtitle={`Showing team roster (${activeTeamMembers.length} members)`}
+              subtitle={`${activeTeamMembers.length} authorized team member${activeTeamMembers.length === 1 ? '' : 's'}`}
               actionLabel="Full Roster"
               onAction={() =>
                 navigate('/team-lead/team')
               }
             />
 
-            <div className="mt-1 flex flex-1 flex-col">
-              <div className="divide-y divide-line/50">
-                {attendanceMembers.length === 0 ? (
-                  <EmptyState
-                    icon={Users}
-                    message="No team members assigned yet."
-                  />
-                ) : (
-                  attendanceMembers.slice(0, 3).map(member => (
+            <div className="mt-2.5 flex flex-1 flex-col gap-1.5">
+              {attendanceMembers.length === 0 ? (
+                <EmptyState
+                  icon={Users}
+                  message="No team members assigned yet."
+                />
+              ) : (
+                attendanceMembers.slice(0, 4).map(member => (
                   <button
                     type="button"
                     key={getMemberId(member)}
@@ -1862,35 +1901,25 @@ const TeamLeadDashboard = () => {
                       navigate('/team-lead/team')
                     }
                     className="
-                      flex w-full flex-wrap
-                      items-center justify-between
-                      gap-2 py-2.5 px-1.5 rounded-lg text-left
-                      cursor-pointer transition hover:bg-surface2/70
+                      flex w-full items-center justify-between
+                      gap-2.5 rounded-xl border border-transparent
+                      bg-surface2/35 px-2.5 py-2.5 text-left
+                      cursor-pointer transition
+                      hover:border-line hover:bg-surface2/80
                     "
                   >
-                    <div className="
-                      flex min-w-0 flex-1
-                      items-center gap-2.5
-                    ">
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
                       <Avatar
                         name={member.name}
                         size="xs"
                       />
 
                       <div className="min-w-0 flex-1">
-                        <span className="
-                          block truncate
-                          font-body text-[13px]
-                          font-medium text-ink
-                        ">
+                        <span className="block truncate font-body text-[13px] font-semibold text-ink">
                           {member.name}
                         </span>
 
-                        <span className="
-                          block truncate
-                          font-body text-[11px]
-                          text-muted
-                        ">
+                        <span className="block truncate font-body text-[11px] text-muted">
                           {member.designation}
                         </span>
                       </div>
@@ -1901,8 +1930,7 @@ const TeamLeadDashboard = () => {
                     </div>
                   </button>
                 ))
-                )}
-              </div>
+              )}
             </div>
           </section>
 
@@ -1911,117 +1939,83 @@ const TeamLeadDashboard = () => {
           <section className={PANEL_CLASS}>
             <CardHeader
               title="Birthdays & Holidays"
-              subtitle="Team celebrations and upcoming events"
+              subtitle="Upcoming celebrations and holidays"
             >
               <span className="
-                shrink-0 font-data text-[10px]
-                font-normal text-muted
+                shrink-0 rounded-full border border-line bg-surface2 px-2 py-0.5
+                font-data text-[10px] font-semibold text-muted
               ">
                 {monthLabel}
               </span>
             </CardHeader>
 
-            <div className="mt-1 flex flex-1 flex-col">
-              <div className="divide-y divide-line/50">
-                {upcomingBirthdays.map((birthday, index) => (
-                  <div
-                    key={`${birthday.name}-${index}`}
-                    className="
-                      flex items-center justify-between
-                      gap-2.5 py-2.5
-                    "
-                  >
-                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                      <div
-                        className="
-                          flex h-8 w-8 shrink-0
-                          items-center justify-center
-                          rounded-lg
-                        "
-                        style={{
-                          backgroundColor: 'rgba(155,140,255,0.10)'
-                        }}
-                      >
-                        <Gift
-                          size={15}
-                          strokeWidth={1.7}
-                          className="text-accent2"
-                        />
+            <div className="mt-2.5 flex flex-1 flex-col gap-2">
+              {upcomingBirthdays.length === 0 && upcomingHolidays.length === 0 ? (
+                <EmptyState
+                  icon={CalendarDays}
+                  message="No upcoming birthdays or holidays scheduled."
+                />
+              ) : (
+                <>
+                  {upcomingBirthdays.map((birthday, index) => (
+                    <div
+                      key={`bday-${birthday.name}-${index}`}
+                      className="
+                        flex items-center justify-between gap-2.5
+                        rounded-xl border border-line/60 bg-surface2/35 px-3 py-2.5
+                      "
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-accent2/20 bg-accent2/10 text-accent2">
+                          <Gift size={15} strokeWidth={1.8} />
+                        </div>
+
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-body text-[13px] font-semibold text-ink">
+                            {birthday.name}
+                          </p>
+                          <p className="truncate font-body text-[11px] text-muted">
+                            {birthday.designation || 'Birthday'}
+                          </p>
+                        </div>
                       </div>
 
-                      <div className="min-w-0 flex-1">
-                        <p className="
-                          truncate font-body text-[13px]
-                          font-medium text-ink
-                        ">
-                          {birthday.name}
-                        </p>
-
-                        <p className="
-                          truncate font-body
-                          text-[11px] text-muted
-                        ">
-                          {birthday.designation || 'Birthday'}
-                        </p>
-                      </div>
+                      <span className="shrink-0 rounded-md bg-accent2/10 px-2 py-1 font-data text-[11px] font-semibold text-accent2">
+                        {birthday.date}
+                      </span>
                     </div>
+                  ))}
 
-                    <span className="
-                      shrink-0 font-data text-[11px]
-                      font-bold text-accent2
-                    ">
-                      {birthday.date}
-                    </span>
-                  </div>
-                ))}
+                  {upcomingHolidays.map((holiday, index) => (
+                    <div
+                      key={`hol-${holiday.id || holiday.name}-${index}`}
+                      className="
+                        flex items-center justify-between gap-2.5
+                        rounded-xl border border-line/60 bg-surface2/35 px-3 py-2.5
+                      "
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-warn/20 bg-warn/10 text-warn">
+                          <CalendarDays size={15} strokeWidth={1.8} />
+                        </div>
 
-                {upcomingHolidays.map((holiday, index) => (
-                  <div
-                    key={`${holiday.name}-${index}`}
-                    className="
-                      flex items-center justify-between
-                      gap-2.5 py-2.5
-                    "
-                  >
-                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                      <div className="
-                        flex h-8 w-8 shrink-0
-                        items-center justify-center
-                        rounded-lg bg-warn/10
-                      ">
-                        <CalendarDays
-                          size={15}
-                          strokeWidth={1.7}
-                          className="text-warn"
-                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-body text-[13px] font-semibold text-ink">
+                            {holiday.name}
+                          </p>
+                          <p className="truncate font-body text-[11px] text-muted">
+                            {holiday.type || 'Holiday'}
+                          </p>
+                        </div>
                       </div>
 
-                      <div className="min-w-0 flex-1">
-                        <p className="
-                          truncate font-body text-[13px]
-                          font-medium text-ink
-                        ">
-                          {holiday.name}
-                        </p>
-
-                        <p className="
-                          truncate font-body
-                          text-[11px] text-muted
-                        ">
-                          {holiday.type || 'Holiday'}
-                        </p>
-                      </div>
+                      <span className="shrink-0 rounded-md bg-warn/10 px-2 py-1 font-data text-[11px] font-semibold text-warn">
+                        {formatDate(holiday.date)}
+                      </span>
                     </div>
-
-                    <span className="
-                      shrink-0 font-data text-[11px]
-                      font-bold text-warn
-                    ">
-                      {formatDate(holiday.date)}
-                    </span>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </>
+              )}
             </div>
           </section>
 
@@ -2032,59 +2026,53 @@ const TeamLeadDashboard = () => {
               title="Recent Team Activities"
               subtitle="Latest available team updates"
             >
-              <Clock
-                size={15}
-                strokeWidth={1.7}
-                className="text-muted"
-              />
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface2 text-muted">
+                <Clock size={13} strokeWidth={1.8} />
+              </span>
             </CardHeader>
 
-            <div className="mt-1 flex flex-1 flex-col">
-              <div className="divide-y divide-line/50">
-                {activeActivities.map(activity => (
-                  <div
-                    key={activity.id}
-                    className="flex items-start gap-2.5 py-2.5"
-                  >
-                    <span className="
-                      mt-1.5 h-1.5 w-1.5 shrink-0
-                      rounded-full bg-accent
-                    " />
+            <div className="mt-3 flex flex-1 flex-col">
+              {activeActivities.length === 0 ? (
+                <EmptyState
+                  icon={Clock}
+                  message="No recent team activities recorded yet."
+                />
+              ) : (
+                <div className="relative space-y-3 pl-4 before:absolute before:left-[5px] before:top-2 before:bottom-2 before:w-px before:bg-line">
+                  {activeActivities.slice(0, 5).map((activity, idx) => (
+                    <div
+                      key={activity.id || `act-${idx}`}
+                      className="relative flex items-start gap-2"
+                    >
+                      <span className="
+                        absolute -left-[15px] top-1.5
+                        h-2.5 w-2.5 rounded-full
+                        border-2 border-surface bg-accent
+                        shadow-sm
+                      " />
 
-                    <div className="min-w-0 flex-1">
-                      <div className="
-                        flex flex-wrap items-center
-                        justify-between gap-2
-                      ">
-                        <span className="
-                          min-w-0 font-body text-[13px]
-                          font-medium text-ink
-                        ">
-                          {activity.user}
-                        </span>
+                      <div className="min-w-0 flex-1 rounded-lg border border-line/60 bg-surface2/35 px-3 py-2">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span className="min-w-0 truncate font-body text-[12.5px] font-semibold text-ink">
+                            {activity.user}
+                          </span>
 
-                        <span className="
-                          shrink-0 font-data
-                          text-[10px] text-muted
-                        ">
-                          {activity.time || 'Recent'}
-                        </span>
+                          <span className="shrink-0 rounded bg-surface px-1.5 py-0.5 font-data text-[10px] font-medium text-muted border border-line/60">
+                            {activity.time || 'Recent'}
+                          </span>
+                        </div>
+
+                        <p
+                          className="mt-0.5 break-words font-body text-[11.5px] leading-snug text-muted"
+                          title={activity.action}
+                        >
+                          {activity.action}
+                        </p>
                       </div>
-
-                      <p
-                        className="
-                          mt-0.5 break-words
-                          font-body text-[12px]
-                          leading-snug text-muted
-                        "
-                        title={activity.action}
-                      >
-                        {activity.action}
-                      </p>
                     </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
           </section>
 

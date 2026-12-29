@@ -1,6 +1,7 @@
 import React from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { ModuleAccessGuard } from "../../auth/ModuleAccessGuard.jsx";
+import { useAuth } from "../../auth/AuthContext.jsx";
 
 import { CompanyThemeProvider } from "./context/CompanyThemeContext";
 import AdminLayout from "./layouts/AdminLayout";
@@ -11,13 +12,16 @@ import Departments from "./pages/Departments";
 import AddDepartment from "./pages/AddDepartment";
 import Attendance, { AttendanceRecords } from "./pages/Attendance";
 import Leaves from "./pages/Leaves";
+import Payroll from "./pages/Payroll";
 import Settings from "./pages/Settings";
 import Performance from "./pages/Performance";
 import KpiRecordsRoute from "./components/KpiRecordsRoute";
 import ReportsAudit from "./pages/ReportsAudit";
 import DepartmentHierarchy from "./pages/DepartmentHierarchy";
+import AnnouncementManagement from "./pages/AnnouncementManagement";
+import AnnouncementKpiRecords from "./pages/AnnouncementKpiRecords";
 import Notifications from "./pages/Notifications";
-import RoleManagement from "./pages/RoleManagement";
+import AdminDirectory from "./pages/AdminDirectory";
 import OrganizationAdmin from "./pages/OrganizationAdmin";
 import HrConfiguration from "./pages/HrConfiguration";
 import HrConfigurationKpiRecords from "./pages/HrConfigurationKpiRecords";
@@ -31,13 +35,6 @@ import CompanyLicense from "./pages/CompanyLicense";
 import SubscriptionRegistration from "./pages/SubscriptionRegistration";
 import HelpSupport from "./pages/HelpSupport";
 import { setAdminProfile } from "./services/adminProfile";
-import { useAuth } from "../../auth/AuthContext.jsx";
-import Announcements from "../../shared/Announcements.jsx";
-import Meetings from "../../shared/Meetings.jsx";
-import MySpace from "../../shared/MySpace.jsx";
-import ShiftRoster from "../../shared/ShiftRoster.jsx";
-import TimesheetReview from "../../shared/TimesheetReview.jsx";
-import Payroll from "../../shared/payroll/Payroll.jsx";
 
 import "./style/bootstrap-scoped.css";
 import "./index.css";
@@ -56,7 +53,7 @@ function Guarded({ module, children }) {
 
 export function AdminModuleRoutes() {
   const { user } = useAuth();
-  // Set before the pages render so audit entries and approvals carry the signed-in name.
+  // Keep audit and approval attribution tied to the authenticated session.
   setAdminProfile(user);
 
   return (
@@ -107,18 +104,60 @@ export function AdminModuleRoutes() {
             }
           />
           <Route path="payroll" element={<Guarded module="Payroll"><Payroll /></Guarded>} />
-          <Route path="payroll/*" element={<Navigate to="/admin/payroll" replace />} />
-          <Route path="shifts" element={<Guarded module="Attendance"><ShiftRoster /></Guarded>} />
-          <Route path="timesheets" element={<Guarded module="Attendance"><TimesheetReview currentUserId={user?.employeeId} /></Guarded>} />
-          <Route path="meetings" element={<Meetings canSchedule />} />
-          <Route path="my-space" element={<MySpace />} />
+          <Route
+            path="payroll/records"
+            element={
+              <Guarded module="Payroll">
+                <KpiRecordsRoute module="payroll">
+                  <Payroll />
+                </KpiRecordsRoute>
+              </Guarded>
+            }
+          />
           <Route path="settings" element={<Guarded module="Settings"><Settings /></Guarded>} />
           <Route path="settings/branding" element={<Guarded module="Company Branding"><CompanyBranding /></Guarded>} />
           <Route path="performance" element={<Guarded module="Performance"><Performance /></Guarded>} />
           <Route path="reports" element={<Guarded module="Reports & Audits"><ReportsAudit /></Guarded>} />
           <Route path="notifications" element={<Guarded module="Notifications"><Notifications /></Guarded>} />
-          <Route path="announcements" element={<Guarded module="Announcements"><Announcements currentUserId={user?.employeeId} /></Guarded>} />
-          <Route path="announcements/*" element={<Navigate to="/admin/announcements" replace />} />
+          <Route path="announcements" element={<Guarded module="Announcements"><AnnouncementManagement /></Guarded>} />
+          <Route path="announcements/new" element={<Guarded module="Announcements"><AnnouncementManagement /></Guarded>} />
+          <Route path="announcements/inbox" element={<Guarded module="Announcements"><AnnouncementManagement /></Guarded>} />
+          <Route
+            path="announcements/total"
+            element={<Guarded module="Announcements"><AnnouncementKpiRecords type="total" /></Guarded>}
+          />
+          <Route
+            path="announcements/published"
+            element={<Guarded module="Announcements"><AnnouncementKpiRecords type="published" /></Guarded>}
+          />
+          <Route
+            path="announcements/scheduled"
+            element={<Guarded module="Announcements"><AnnouncementKpiRecords type="scheduled" /></Guarded>}
+          />
+          <Route
+            path="announcements/drafts"
+            element={<Guarded module="Announcements"><AnnouncementKpiRecords type="drafts" /></Guarded>}
+          />
+          <Route
+            path="announcements/expired"
+            element={<Guarded module="Announcements"><AnnouncementKpiRecords type="expired" /></Guarded>}
+          />
+          <Route
+            path="announcements/archived"
+            element={<Guarded module="Announcements"><AnnouncementKpiRecords type="archived" /></Guarded>}
+          />
+          <Route
+            path="announcements/:announcementId/edit"
+            element={<Guarded module="Announcements"><AnnouncementManagement /></Guarded>}
+          />
+          <Route
+            path="announcements/:announcementId/report"
+            element={<Guarded module="Announcements"><AnnouncementManagement /></Guarded>}
+          />
+          <Route
+            path="announcements/:announcementId"
+            element={<Guarded module="Announcements"><AnnouncementManagement /></Guarded>}
+          />
           <Route
             path="performance/records"
             element={
@@ -129,7 +168,7 @@ export function AdminModuleRoutes() {
               </Guarded>
             }
           />
-          <Route path="roles" element={<RoleManagement />} />
+          <Route path="roles" element={<AdminDirectory type="roles" />} />
           <Route
             path="organization"
             element={<Guarded module="Organization Profile"><OrganizationAdmin section="profile" /></Guarded>}
@@ -154,7 +193,7 @@ export function AdminModuleRoutes() {
             path="hr-configuration/records"
             element={<Guarded module="HR Configuration"><HrConfigurationKpiRecords /></Guarded>}
           />
-          <Route path="profile" element={<Navigate to="/admin/my-space?view=profile" replace />} />
+          <Route path="profile" element={<Guarded module="Settings"><Settings /></Guarded>} />
           <Route path="*" element={<Navigate to="/admin/dashboard" replace />} />
         </Route>
       </Routes>

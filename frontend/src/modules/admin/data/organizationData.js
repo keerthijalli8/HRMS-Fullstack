@@ -9,30 +9,13 @@ const getStatus = (employee) => {
 
 export function getOrganizationEmployees(records = readEmployeeRecords()) {
   const backend = hasBackendSession();
-  const defaultsById = new Map((backend ? [] : initialEmployeeData).map((employee) => [employee.id, employee]));
+  const defaultsById = backend
+    ? new Map()
+    : new Map(initialEmployeeData.map((employee) => [employee.id, employee]));
   const mergedRecords = records.map((record) => ({
     ...(defaultsById.get(record.id) || {}),
     ...record,
   }));
-  if (backend) {
-    // The server knows who reports to whom. Nothing is guessed when a link is missing.
-    const byId = new Map(mergedRecords.map((employee) => [employee.id, employee]));
-    return mergedRecords.map((employee) => {
-      const link = employee.managerId || employee.reportingManagerId || "";
-      const teamLeaderId = employee.teamLeaderId || employee.teamLeadId || (byId.get(link)?.role === "Team Leader" ? link : "");
-      const managerId = byId.get(link)?.role === "Team Leader" ? byId.get(link).managerId || "" : link || byId.get(teamLeaderId)?.managerId || "";
-      return {
-        ...employee,
-        role: employee.role || employee.designation || "",
-        managerId: managerId === employee.id ? "" : managerId,
-        teamLeaderId: teamLeaderId === employee.id ? "" : teamLeaderId,
-        administrationId: byId.get(link)?.role === "Administration" ? link : "",
-        hrId: employee.hrId || "",
-        status: getStatus(employee),
-      };
-    });
-  }
-
   const managerId = mergedRecords.find((employee) => employee.role === "Manager")?.id || "";
   const administrationId = mergedRecords.find((employee) => employee.role === "Administration")?.id || "";
   const hrIds = mergedRecords.filter((employee) => employee.role === "HR").map((employee) => employee.id);

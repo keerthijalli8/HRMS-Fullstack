@@ -354,7 +354,7 @@ function Employees() {
   // FORMAT SALARY
   // --------------------------------------------------
 
-  const formatSalary = (salary) => !Number(salary) ? "—" :
+  const formatSalary = (salary) =>
     new Intl.NumberFormat("en-IN", {
       style: "currency",
       currency: "INR",
@@ -388,8 +388,6 @@ function Employees() {
   };
 
   const getEmployeeManager = (employee) => {
-    const saved = employeeData.find((record) => record.id === employee.reportingManagerId);
-    if (saved) return saved.name;
     const parentId = employee.role === "Manager"
       ? employee.administrationId
       : employee.role === "HR"
@@ -446,7 +444,7 @@ function Employees() {
       name: "",
       role: selectedRole && selectedRole !== "All Employees" ? selectedRole : "Employee",
       designation: "",
-      department: departmentOptions[0] || "",
+      department: departmentOptions[0] || "Engineering",
       workMode: "Office",
       project: "",
       salary: "",
@@ -524,7 +522,7 @@ function Employees() {
         console.warn("Unable to record the employee creation in audit history.", error);
       }
 
-      setEmployeeData((current) => [...current.filter((employee) => employee.id !== createdEmployee.id), createdEmployee]);
+      setEmployeeData((current) => [...current, createdEmployee]);
       setSelectedEmployee(createdEmployee);
       setIsCreatingEmployee(false);
       setIsEditingEmployee(false);
@@ -532,9 +530,9 @@ function Employees() {
     }
 
     const previous = employeeData.find((employee) => employee.id === selectedEmployee.id);
-    const editableFields = ["name", "role", "designation", "department", "project", "email", "phone", "joiningDate", "status", "salary", "work", "workMode", "reportingManagerId", "teamLeadId"];
+    const editableFields = ["name", "role", "designation", "department", "project", "email", "phone", "joiningDate", "status"];
     const changedFields = editableFields
-      .filter((field) => (field === "status" ? getEmployeeStatus(previous) : previous[field] || "") !== (employeeDraft[field] || ""))
+      .filter((field) => (field === "status" ? getEmployeeStatus(previous) : previous[field] || "") !== employeeDraft[field])
       .reduce((changes, field) => ({
         ...changes,
         [field]: { before: field === "status" ? getEmployeeStatus(previous) : previous[field] || "", after: employeeDraft[field] },
@@ -545,12 +543,6 @@ function Employees() {
     }
 
     const updatedEmployee = { ...previous, ...employeeDraft };
-    try {
-      await updateEmployeeInApi(updatedEmployee.id, updatedEmployee);
-    } catch (error) {
-      alert(error?.message || "The employee could not be updated.");
-      return;
-    }
     const actor = readAdminProfile().name || "Admin User";
     try {
       recordAuditEvent({
@@ -563,8 +555,13 @@ function Employees() {
       });
     } catch (error) {
       console.error("Unable to record the employee change in audit history.", error);
+      alert("Employee changes were not applied because the audit entry could not be saved.");
+      return;
     }
 
+    updateEmployeeInApi(updatedEmployee.id, updatedEmployee).catch((err) => {
+      console.warn("Failed to persist employee update to backend:", err);
+    });
     setEmployeeData((current) => current.map((employee) =>
       employee.id === updatedEmployee.id ? updatedEmployee : employee
     ));
@@ -578,18 +575,12 @@ function Employees() {
     setIsEditingEmployee(false);
   };
 
-  const handleDeleteEmployee = async () => {
+  const handleDeleteEmployee = () => {
     if (!selectedEmployee) return;
     if (!window.confirm(`Delete employee ${selectedEmployee.name} (${selectedEmployee.id})?`)) {
       return;
     }
     const target = selectedEmployee;
-    try {
-      await deleteEmployeeInApi(target.id);
-    } catch (error) {
-      alert(error?.message || "The employee could not be deleted.");
-      return;
-    }
     const actor = readAdminProfile().name || "Admin User";
     try {
       recordAuditEvent({
@@ -603,6 +594,9 @@ function Employees() {
     } catch (error) {
       console.warn("Unable to record employee deletion audit log:", error);
     }
+    deleteEmployeeInApi(target.id).catch((err) => {
+      console.warn("Failed to delete employee in backend:", err);
+    });
     setEmployeeData((current) => current.filter((employee) => employee.id !== target.id));
     closeEmployeeProfile();
   };
@@ -1114,25 +1108,6 @@ function Employees() {
                       }))}
                     >
                       {roleCards.map((role) => <option value={role.title} key={role.title}>{role.title}</option>)}
-                    </select>
-                  </label>
-                  {[
-                    ["Reporting Manager", "reportingManagerId", ["MANAGER", "HR", "HR_ADMIN", "ADMIN"]],
-                    ["Team Lead", "teamLeadId", ["TEAM_LEAD"]],
-                  ].map(([label, field, roles]) => (
-                    <label key={field}>
-                      <span>{label}</span>
-                      <select value={employeeDraft[field] || ""} onChange={(event) => setEmployeeDraft((draft) => ({ ...draft, [field]: event.target.value }))}>
-                        <option value="">Not assigned</option>
-                        {employeeData.filter((person) => person.id !== employeeDraft.id && person.status !== "Inactive" && roles.includes(String(person.rawRole || person.role).toUpperCase().replace(" ", "_")))
-                          .map((person) => <option key={person.id} value={person.id}>{person.name} ({person.id})</option>)}
-                      </select>
-                    </label>
-                  ))}
-                  <label>
-                    <span>Work Mode</span>
-                    <select value={employeeDraft.workMode || "Office"} onChange={(event) => setEmployeeDraft((draft) => ({ ...draft, workMode: event.target.value }))}>
-                      {["Office", "Hybrid", "Remote"].map((mode) => <option key={mode}>{mode}</option>)}
                     </select>
                   </label>
                   <label>

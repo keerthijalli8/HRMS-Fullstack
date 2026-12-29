@@ -132,8 +132,7 @@
   min-width: 0;
 }
 
-.mod-admin .settings-field label,
-.mod-admin .settings-field > span {
+.mod-admin .settings-field label {
   color: #a9c6bf;
   font-size: 12px;
   font-weight: 600;

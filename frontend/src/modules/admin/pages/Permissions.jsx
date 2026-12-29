@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { apiClient, getStoredToken } from "../../../api/index.js";
+import { subscribeLiveSync } from "../../../services/liveSync.js";
 import { useAuth } from "../../../auth/AuthContext.jsx";
 import {
   PERMISSION_MODULES as modules,
@@ -18,8 +19,7 @@ import {
   UserRound,
   Users,
 } from "lucide-react";
-import { subscribeLiveSync } from "../../../services/liveSync.js";
-import useEmployeeRecords from "../hooks/useEmployeeRecords";
+import { readEmployeeRecords } from "../services/employeeRecords";
 import "../style/Modules.css";
 import "../style/OrganizationAdmin.css";
 
@@ -74,7 +74,7 @@ function PermissionActions({
 
 export default function Permissions() {
   const { refreshPermissions } = useAuth();
-  const employees = useEmployeeRecords();
+  const [employees] = useState(() => readEmployeeRecords());
 
   const roles = useMemo(
     () => [
@@ -100,9 +100,9 @@ export default function Permissions() {
   );
 
   const [targetType, setTargetType] = useState("role");
-  const [targetId, setTargetId] = useState(() => new URLSearchParams(window.location.search).get("role") || "Organization Admin");
+  const [targetId, setTargetId] = useState("Organization Admin");
   const [permissionState, setPermissionState] = useState(() =>
-    makeDefault(targetId),
+    makeDefault("Organization Admin"),
   );
   const [expanded, setExpanded] = useState(
     () => new Set(["Employees", "Workflow Management"]),
@@ -126,23 +126,25 @@ export default function Permissions() {
   };
 
   useEffect(() => {
-    if (!hasBackendSession()) return;
+    if (!hasBackendSession()) return undefined;
     let active = true;
-    const load = () => apiClient
-      .get("/v1/permissions")
-      .then((res) => {
-        if (!active || !res?.data || typeof res.data !== "object") return;
-        const permKey = targetType === "role" ? String(targetId).toUpperCase() : `USER:${targetId}`;
-        if (res.data[permKey]) {
-          setPermissionState(normalizePermissionState(res.data[permKey], selectedRole));
-        }
-      })
-      .catch(() => {});
-    load();
-    const stop = subscribeLiveSync(["permissions"], load);
+    const syncPermissions = () => {
+      apiClient
+        .get("/v1/permissions")
+        .then((res) => {
+          if (!active || !res?.data || typeof res.data !== "object") return;
+          const permKey = targetType === "role" ? String(targetId).toUpperCase() : `USER:${targetId}`;
+          if (res.data[permKey]) {
+            setPermissionState(normalizePermissionState(res.data[permKey], selectedRole));
+          }
+        })
+        .catch(() => {});
+    };
+    syncPermissions();
+    const unsub = subscribeLiveSync(["permissions", "settings", "admin"], syncPermissions);
     return () => {
       active = false;
-      stop();
+      unsub();
     };
   }, [targetType, targetId, selectedRole]);
 
@@ -275,8 +277,8 @@ export default function Permissions() {
       }
       notifyPermissionsUpdated({ targetType, targetId });
       refreshPermissions?.();
-    } catch (error) {
-      setNotice(error?.message || "Unable to save permissions.");
+    } catch {
+      setNotice("Unable to save permissions.");
     }
 
     setLoading(false);

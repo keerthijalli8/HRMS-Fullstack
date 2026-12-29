@@ -10,7 +10,6 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { apiClient } from "../../../api/index.js";
-import { subscribeLiveSync } from "../../../services/liveSync.js";
 
 const GST_RATE = 0.18;
 
@@ -53,8 +52,8 @@ export default function SubscriptionCheckout() {
   const [paymentError, setPaymentError] = useState("");
   const [gatewayNotice, setGatewayNotice] = useState(null);
 
-  const fetchPlan = useCallback(async ({ silent = false } = {}) => {
-    if (!silent) setLoadingPlan(true);
+  const fetchPlan = useCallback(async () => {
+    setLoadingPlan(true);
     setLoadError("");
     try {
       const res = await apiClient.get("/v1/admin/subscription-plans");
@@ -75,7 +74,6 @@ export default function SubscriptionCheckout() {
 
   useEffect(() => {
     fetchPlan();
-    return subscribeLiveSync(["billing", "platform"], () => fetchPlan({ silent: true }));
   }, [fetchPlan]);
 
   const pricing = useMemo(() => {

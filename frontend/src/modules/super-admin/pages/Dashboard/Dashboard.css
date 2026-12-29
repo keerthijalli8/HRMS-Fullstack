@@ -10,7 +10,18 @@
   min-width: 0;
   color: var(--ink);
   font-family: var(--font-body);
-  animation: dashboardEnter 0.3s ease;
+  --dash-radius: 16px;
+  --dash-radius-sm: 12px;
+  --dash-radius-xs: 10px;
+  --dash-shadow: 0 10px 28px -18px rgba(15, 23, 42, 0.22);
+  --dash-shadow-hover: 0 16px 32px -18px rgba(15, 118, 110, 0.28);
+  animation: dashboardEnter 0.28s ease;
+}
+
+.mod-superadmin[data-theme="dark"] .dashboard-page,
+.mod-superadmin[data-theme="monsoon"] .dashboard-page {
+  --dash-shadow: 0 18px 36px -22px rgba(0, 0, 0, 0.65);
+  --dash-shadow-hover: 0 20px 38px -18px rgba(0, 0, 0, 0.78);
 }
 
 @keyframes dashboardEnter {
@@ -35,19 +46,26 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 16px;
-  padding: 16px 20px;
-  margin-bottom: 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
-  box-shadow: var(--card-shadow);
+  gap: 14px 20px;
+  padding: 18px 22px;
+  margin-bottom: 16px;
+  border: var(--card-border);
+  border-radius: var(--dash-radius);
+  background:
+    linear-gradient(
+      115deg,
+      color-mix(in srgb, var(--accent) 8%, var(--surface)) 0%,
+      var(--surface) 48%
+    );
+  box-shadow: var(--dash-shadow);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
 }
 
 .mod-superadmin .dash-eyebrow {
-  margin-bottom: 5px;
+  margin-bottom: 4px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -56,18 +74,19 @@
 .mod-superadmin .dash-welcome h1 {
   color: var(--ink);
   font-family: var(--font-display);
-  font-size: clamp(18px, 1.8vw, 24px);
+  font-size: clamp(19px, 1.8vw, 24px);
   font-weight: 700;
-  line-height: 1.25;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
   text-wrap: balance;
 }
 
 .mod-superadmin .dash-welcome p {
-  max-width: 65ch;
-  margin-top: 5px;
+  max-width: 62ch;
+  margin-top: 4px;
   color: var(--muted);
-  font-size: 12.5px;
-  line-height: 1.5;
+  font-size: 13px;
+  line-height: 1.45;
 }
 
 /* =========================================
@@ -78,7 +97,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   margin-bottom: 0;
 }
 
@@ -88,14 +107,20 @@
   align-items: center;
   justify-content: center;
   gap: 7px;
-  padding: 7px 14px;
+  padding: 0 16px;
   border: 1px solid var(--line);
-  border-radius: 999px;
-  color: var(--muted);
+  border-radius: var(--dash-radius-xs);
+  color: var(--ink);
   background: var(--surface2);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
-  transition: all 0.2s ease;
+  white-space: nowrap;
+  transition:
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    color 0.18s ease,
+    box-shadow 0.18s ease,
+    transform 0.16s ease;
 }
 
 .mod-superadmin .dash-quick-actions button:first-child {
@@ -105,15 +130,17 @@
 }
 
 .mod-superadmin .dash-quick-actions button:hover {
-  border-color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--line));
+  background: var(--surface);
   color: var(--ink);
+  transform: translateY(-1px);
 }
 
 .mod-superadmin .dash-quick-actions button:first-child:hover {
   color: var(--on-accent);
   background: color-mix(in srgb, var(--accent) 88%, var(--ink));
   border-color: var(--accent);
-  box-shadow: 0 8px 20px -6px color-mix(in srgb, var(--accent) 36%, transparent);
+  box-shadow: 0 8px 20px -8px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
 /* =========================================
@@ -124,50 +151,69 @@
 .mod-superadmin .dash-section-nav {
   width: fit-content;
   max-width: 100%;
-  min-height: 62px;
+  min-height: auto;
 
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 4px;
 
-  margin: 22px 0;
-  padding: 6px;
+  margin: 0 0 18px;
+  padding: 5px;
 
   box-sizing: border-box;
 
   background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 15px;
+  border: var(--card-border);
+  border-radius: 14px;
+  box-shadow: var(--dash-shadow);
 
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
 }
 
 .mod-superadmin .dash-section-pill {
-  min-height: 44px;
+  min-height: 38px;
 
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 9px;
+  gap: 8px;
 
-  padding: 0 15px;
+  padding: 0 14px;
 
   border: 1px solid transparent;
-  border-radius: 11px;
+  border-radius: var(--dash-radius-xs);
 
   color: var(--muted);
   background: transparent;
 
   font-family: var(--font-body);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
 
   white-space: nowrap;
   cursor: pointer;
 
-  transition: all 0.22s ease;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease;
+}
+
+.mod-superadmin .dash-section-pill small {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--pill-bg);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  transition: background-color 0.16s ease, color 0.16s ease;
 }
 
 .mod-superadmin .dash-section-pill svg {
@@ -178,25 +224,38 @@
 }
 
 .mod-superadmin .dashboard-data-error {
-  margin: 0 0 16px;
-  padding: 11px 13px;
+  flex: 1 1 100%;
+  order: 3;
+  margin: 0;
+  padding: 10px 13px;
   border: 1px solid color-mix(in srgb, var(--bad) 40%, transparent);
   border-radius: 10px;
   color: var(--bad);
-  background: color-mix(in srgb, var(--bad) 12%, transparent);
-  font-size: 11px;
+  background: color-mix(in srgb, var(--bad) 10%, transparent);
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .mod-superadmin .dash-section-pill:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--surface2) 85%, transparent);
+  border-color: color-mix(in srgb, var(--line) 80%, transparent);
 }
 
 .mod-superadmin .dash-section-pill:hover svg {
+  color: var(--accent);
 }
 
 .mod-superadmin .dash-section-pill.active {
   color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
   border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  font-weight: 600;
+}
+
+.mod-superadmin .dash-section-pill.active small {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
 .mod-superadmin .dash-section-pill.active svg {
@@ -219,9 +278,9 @@
 .mod-superadmin .activity-panel {
   min-width: 0;
   border: var(--card-border);
-  border-radius: var(--radius);
+  border-radius: var(--dash-radius);
   background: var(--surface);
-  box-shadow: var(--card-shadow);
+  box-shadow: var(--dash-shadow);
   backdrop-filter: var(--blur);
   -webkit-backdrop-filter: var(--blur);
 }
@@ -257,37 +316,42 @@
   width: 100%;
   min-width: 0;
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 14px;
   align-items: stretch;
 }
 
 .mod-superadmin .dash-kpi-card {
   width: 100%;
   min-width: 0;
-  min-height: 104px;
-  height: auto;
+  min-height: 128px;
+  height: 100%;
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  padding: 11px 13px;
+  padding: 16px 18px;
   box-sizing: border-box;
   border: var(--card-border);
-  border-radius: 16px;
+  border-radius: var(--dash-radius);
   color: var(--ink);
   background: var(--surface);
-  box-shadow: var(--card-shadow);
+  box-shadow: var(--dash-shadow);
   text-align: left;
   cursor: pointer;
   backdrop-filter: var(--blur);
   -webkit-backdrop-filter: var(--blur);
-  transition: border-color 0.2s ease, background 0.2s ease;
+  transition:
+    transform 0.18s ease,
+    border-color 0.18s ease,
+    background-color 0.18s ease,
+    box-shadow 0.18s ease;
 }
 
 .mod-superadmin .dash-kpi-card:hover,
 .mod-superadmin .dash-security-summary-card:hover {
-  transform: none;
-  border-color: color-mix(in srgb, var(--accent) 50%, var(--line));
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--line));
+  box-shadow: var(--dash-shadow-hover);
 }
 
 .mod-superadmin .dash-kpi-card:focus-visible {
@@ -298,57 +362,67 @@
 .mod-superadmin .kpi-card-heading {
   width: 100%;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
 }
 
 .mod-superadmin .kpi-icon {
-  width: 28px;
-  height: 28px;
+  width: 34px;
+  height: 34px;
   display: grid;
   place-items: center;
   flex-shrink: 0;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--dash-radius-xs);
   color: var(--accent);
-  background: var(--surface2);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface2));
 }
 
 .mod-superadmin .kpi-icon.mint {
   color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface2));
+  border-color: color-mix(in srgb, var(--accent) 24%, var(--line));
 }
 
 .mod-superadmin .kpi-icon.violet {
   color: var(--accent2);
+  background: color-mix(in srgb, var(--accent2) 11%, var(--surface2));
+  border-color: color-mix(in srgb, var(--accent2) 24%, var(--line));
 }
 
 .mod-superadmin .kpi-icon.blue {
   color: var(--info);
+  background: color-mix(in srgb, var(--info) 11%, var(--surface2));
+  border-color: color-mix(in srgb, var(--info) 24%, var(--line));
 }
 
 .mod-superadmin .kpi-icon.gold,
 .mod-superadmin .kpi-icon.orange {
   color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 12%, var(--surface2));
+  border-color: color-mix(in srgb, var(--warn) 26%, var(--line));
 }
 
 .mod-superadmin .kpi-title {
   min-width: 0;
   margin: 0;
+  padding-top: 2px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 600;
-  line-height: 1.3;
-  overflow-wrap: anywhere;
+  line-height: 1.35;
+  overflow-wrap: break-word;
 }
 
 .mod-superadmin .kpi-value {
   min-width: 0;
-  margin-top: 2px;
+  margin-top: 10px;
   color: var(--ink);
   font-family: var(--font-display);
-  font-size: clamp(17px, 1.35vw, 21px);
+  font-size: clamp(21px, 1.65vw, 25px);
   font-weight: 700;
+  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
   line-height: 1.15;
   overflow-wrap: anywhere;
@@ -359,9 +433,9 @@
   display: flex;
   align-items: flex-start;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   margin-top: auto;
-  padding-top: 6px;
+  padding-top: 10px;
 }
 
 .mod-superadmin .kpi-change {
@@ -369,7 +443,7 @@
   align-items: center;
   gap: 4px;
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
@@ -386,10 +460,10 @@
 }
 
 .mod-superadmin .kpi-description {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   color: var(--muted);
-  font-size: 10px;
-  line-height: 1.4;
+  font-size: 11.5px;
+  line-height: 1.35;
 }
 
 /* =========================================
@@ -399,15 +473,16 @@
 .mod-superadmin .dash-section {
   width: 100%;
   min-width: 0;
-  margin-top: 30px;
+  margin-top: 26px;
 }
 
 .mod-superadmin .dash-section-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  margin-bottom: 13px;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin-bottom: 12px;
 }
 
 .mod-superadmin .dash-section-heading h2 {
@@ -415,14 +490,15 @@
   font-family: var(--font-display);
   font-size: 17px;
   font-weight: 700;
+  letter-spacing: -0.015em;
   line-height: 1.3;
   text-wrap: balance;
 }
 
 .mod-superadmin .dash-section-heading p {
-  margin-top: 4px;
+  margin-top: 3px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .mod-superadmin .dash-text-action {
@@ -430,17 +506,20 @@
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
-  padding: 5px 0;
+  padding: 5px 8px;
   border: none;
+  border-radius: 8px;
   color: var(--accent);
   background: transparent;
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 12.5px;
+  font-weight: 600;
   white-space: nowrap;
+  transition: background-color 0.16s ease, color 0.16s ease;
 }
 
 .mod-superadmin .dash-text-action:hover {
-  color: var(--ink);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 
 /* =========================================
@@ -450,11 +529,11 @@
 .mod-superadmin .health-panel {
   width: 100%;
   min-width: 0;
-  padding: 18px;
+  padding: 20px;
   border: var(--card-border);
-  border-radius: var(--radius);
+  border-radius: var(--dash-radius);
   background: var(--surface);
-  box-shadow: var(--card-shadow);
+  box-shadow: var(--dash-shadow);
   backdrop-filter: var(--blur);
   -webkit-backdrop-filter: var(--blur);
 }
@@ -466,49 +545,66 @@
   flex-wrap: wrap;
   gap: 8px 16px;
   margin-bottom: 16px;
-  padding: 0 2px 14px;
-  border-bottom: 1px solid var(--line);
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--good) 26%, var(--line));
+  border-radius: var(--dash-radius-sm);
+  background: color-mix(in srgb, var(--good) 7%, var(--surface2));
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .mod-superadmin .health-panel-status-copy {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   color: var(--good);
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.mod-superadmin .health-dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--good);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 22%, transparent);
 }
 
 .mod-superadmin .health-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  gap: 14px;
   align-items: stretch;
 }
 
 .mod-superadmin .health-card {
   min-width: 0;
-  min-height: 176px;
-  height: auto;
+  min-height: 178px;
+  height: 100%;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  padding: 14px;
+  padding: 16px 18px;
   box-sizing: border-box;
   border: 1px solid var(--line);
-  border-radius: 17px;
+  border-radius: var(--dash-radius-sm);
   color: var(--ink);
   background: var(--surface2);
+  box-shadow: none;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition:
+    transform 0.18s ease,
+    border-color 0.18s ease,
+    background-color 0.18s ease,
+    box-shadow 0.18s ease;
 }
 
 .mod-superadmin .health-card:hover {
   transform: translateY(-2px);
-  border-color: var(--accent);
-  background: rgba(255, 255, 255, 0.10);
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--line));
+  background: var(--surface);
+  box-shadow: var(--dash-shadow-hover);
 }
 
 .mod-superadmin .health-card:focus-visible {
@@ -517,42 +613,50 @@
 }
 
 .mod-superadmin .health-icon {
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  margin-bottom: 8px;
+  margin-bottom: 12px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--dash-radius-xs);
   color: var(--accent);
   background: var(--surface);
 }
 
 .mod-superadmin .health-icon.mint {
   color: var(--good);
+  background: color-mix(in srgb, var(--good) 11%, var(--surface));
+  border-color: color-mix(in srgb, var(--good) 24%, var(--line));
 }
 
 .mod-superadmin .health-icon.violet {
   color: var(--accent2);
+  background: color-mix(in srgb, var(--accent2) 11%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent2) 24%, var(--line));
 }
 
 .mod-superadmin .health-icon.blue {
   color: var(--info);
+  background: color-mix(in srgb, var(--info) 11%, var(--surface));
+  border-color: color-mix(in srgb, var(--info) 24%, var(--line));
 }
 
 .mod-superadmin .health-icon.orange {
   color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 12%, var(--surface));
+  border-color: color-mix(in srgb, var(--warn) 26%, var(--line));
 }
 
 .mod-superadmin .health-label {
   min-width: 0;
   margin-top: 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
+  line-height: 1.35;
+  overflow-wrap: break-word;
 }
 
 .mod-superadmin .health-card h3 {
@@ -560,8 +664,9 @@
   margin-top: 6px;
   color: var(--ink);
   font-family: var(--font-display);
-  font-size: clamp(20px, 2vw, 26px);
+  font-size: clamp(20px, 1.85vw, 24px);
   font-weight: 700;
+  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
 }
 
@@ -571,11 +676,12 @@
   flex-wrap: wrap;
   gap: 5px;
   margin-top: auto;
-  padding-top: 8px;
+  padding-top: 10px;
   color: var(--muted);
-  font-size: 10px;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  overflow-wrap: break-word;
 }
 
 .mod-superadmin .health-small.positive {
@@ -669,23 +775,28 @@
 
 .mod-superadmin .subscription-status {
   min-width: 0;
-  min-height: 48px;
+  min-height: 46px;
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 9px 12px;
+  gap: 8px;
+  padding: 9px 14px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--dash-radius-xs);
   color: var(--muted);
   background: var(--surface2);
   text-align: left;
-  transition: all 0.2s ease;
+  transition:
+    border-color 0.16s ease,
+    background-color 0.16s ease,
+    color 0.16s ease,
+    transform 0.16s ease;
 }
 
 .mod-superadmin .subscription-status:hover {
-  border-color: var(--accent);
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--line));
   color: var(--ink);
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--surface);
 }
 
 .mod-superadmin .status-indicator,
@@ -758,26 +869,33 @@
 .mod-superadmin .plan-distribution {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--gap);
+  gap: 14px;
+  align-items: stretch;
 }
 
 .mod-superadmin .plan-card {
   min-width: 0;
+  height: 100%;
   display: flex;
   flex-direction: column;
-  padding: 16px;
+  padding: 16px 18px;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--dash-radius-sm);
   color: var(--ink);
-  background: var(--surface);
+  background: var(--surface2);
   text-align: left;
-  transition: all 0.2s ease;
+  transition:
+    transform 0.18s ease,
+    border-color 0.18s ease,
+    background-color 0.18s ease,
+    box-shadow 0.18s ease;
 }
 
 .mod-superadmin .plan-card:hover {
   transform: translateY(-2px);
-  border-color: var(--accent);
-  background: var(--surface2);
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--line));
+  background: var(--surface);
+  box-shadow: var(--dash-shadow-hover);
 }
 
 .mod-superadmin .plan-card-top {
@@ -921,7 +1039,7 @@
 .mod-superadmin .activity-panel {
   display: flex;
   flex-direction: column;
-  padding: 5px var(--pad);
+  padding: 6px 20px;
 }
 
 .mod-superadmin .activity-row {
@@ -930,13 +1048,19 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px 0;
+  padding: 13px 8px;
   border: none;
   border-bottom: 1px dashed var(--line);
+  border-radius: 10px;
   color: var(--ink);
   background: transparent;
   text-align: left;
   cursor: pointer;
+  transition: background-color 0.16s ease;
+}
+
+.mod-superadmin .activity-row:hover {
+  background: var(--row-hover);
 }
 
 .mod-superadmin .activity-row:last-child {
@@ -1555,16 +1679,23 @@
 /* Preserve Dashboard geometry against the shared Super Admin KPI defaults. */
 .mod-superadmin .page-content .dashboard-page .dash-kpi-grid {
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 10px;
+  gap: 14px;
+  align-items: stretch;
 }
 
 .mod-superadmin .page-content .dashboard-page .dash-kpi-grid > .dash-kpi-card {
-  min-height: 104px !important;
-  height: auto !important;
-  padding: 11px 13px !important;
+  min-height: 128px !important;
+  height: 100% !important;
+  padding: 16px 18px !important;
   border-radius: 16px !important;
   justify-content: flex-start;
   gap: 0;
+}
+
+.mod-superadmin .page-content .dashboard-page .dash-kpi-grid > .dash-kpi-card:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--line));
+  box-shadow: var(--dash-shadow-hover);
 }
 
 .mod-superadmin .page-content .dashboard-page .dash-security-summary-card {
@@ -1574,7 +1705,7 @@
 }
 
 .mod-superadmin .page-content .dashboard-page .dash-welcome h1 {
-  font-size: clamp(18px, 1.8vw, 24px);
+  font-size: clamp(19px, 1.8vw, 24px);
 }
 
 .mod-superadmin .page-content .dashboard-page .dash-section-heading h2 {
@@ -1582,20 +1713,20 @@
 }
 
 .mod-superadmin .page-content .dashboard-page .dash-section-heading p {
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .mod-superadmin .page-content .dashboard-page .health-card h3 {
-  font-size: clamp(20px, 2vw, 26px);
+  font-size: clamp(20px, 1.85vw, 24px);
 }
 
 .mod-superadmin .page-content .dashboard-page .subscription-top h3,
 .mod-superadmin .page-content .dashboard-page .analytics-top h3 {
-  font-size: 32px;
+  font-size: 30px;
 }
 
 .mod-superadmin .page-content .dashboard-page .plan-overview-heading h3 {
-  font-size: 17px;
+  font-size: 16px;
 }
 
 .mod-superadmin .page-content .dashboard-page .dash-security-modal-heading h3 {
@@ -1606,22 +1737,86 @@
   font-size: 13px;
 }
 
-@media (max-width: 900px) {
+/* Light-theme text hierarchy protection against broad global span rules */
+.mod-superadmin[data-theme="light"] .dashboard-page .dash-section-pill:not(.active) span {
+  color: var(--muted);
+}
+
+.mod-superadmin[data-theme="light"] .dashboard-page .dash-section-pill:not(.active):hover span {
+  color: var(--ink);
+}
+
+.mod-superadmin[data-theme="light"] .dashboard-page .dash-section-pill.active span {
+  color: var(--accent);
+}
+
+.mod-superadmin[data-theme="light"] .dashboard-page :is(
+  .kpi-description,
+  .kpi-change.neutral,
+  .health-label,
+  .health-small:not(.positive),
+  .subscription-total-label,
+  .analytics-label,
+  .plan-count-label,
+  .plan-percentage,
+  .activity-details span,
+  .activity-time
+) {
+  color: var(--muted);
+}
+
+.mod-superadmin[data-theme="light"] .dashboard-page :is(
+  .kpi-change.up,
+  .kpi-change.down,
+  .health-panel-status-copy strong,
+  .health-small.positive,
+  .subscription-growth,
+  .analytics-growth
+) {
+  color: var(--good);
+}
+
+.mod-superadmin[data-theme="light"] .dashboard-page .health-panel-status > span {
+  color: var(--muted);
+}
+
+@media (max-width: 1280px) {
   .mod-superadmin .page-content .dashboard-page .dash-kpi-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
+  .mod-superadmin .dashboard-page .health-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1100px) {
+  .mod-superadmin .dashboard-page .subscription-status-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px) {
+  .mod-superadmin .page-content .dashboard-page .dash-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .mod-superadmin .page-content .dashboard-page .dash-kpi-grid > .dash-kpi-card {
-    min-height: 98px !important;
+    min-height: 116px !important;
   }
 
   .mod-superadmin .page-content .dashboard-page .dash-section-pill {
-    font-size: 12px;
+    font-size: 12.5px;
   }
 }
 
 @media (max-width: 750px) {
   .mod-superadmin .page-content .dashboard-page .dash-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .mod-superadmin .dashboard-page .subscription-status-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -1632,7 +1827,19 @@
   }
 
   .mod-superadmin .page-content .dashboard-page .dash-kpi-grid > .dash-kpi-card {
-    min-height: 92px !important;
+    min-height: 108px !important;
+  }
+
+  .mod-superadmin .dashboard-page .health-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .mod-superadmin .dashboard-page .subscription-status-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .mod-superadmin .dashboard-page .dash-welcome {
+    padding: 16px;
   }
 
   .mod-superadmin .page-content .dashboard-page .dash-welcome h1 {
@@ -1644,26 +1851,28 @@
   }
 
   .mod-superadmin .page-content .dashboard-page .dash-section-heading p {
-    font-size: 11px;
+    font-size: 11.5px;
   }
 
   .mod-superadmin .page-content .dashboard-page .dash-text-action {
-    font-size: 10px;
+    font-size: 11.5px;
+    padding-left: 0;
   }
 
   .mod-superadmin .page-content .dashboard-page .dash-section-pill {
-    font-size: 11px;
+    font-size: 12px;
+    justify-content: space-between;
   }
 }
 
 @media (max-width: 360px) {
   .mod-superadmin .page-content .dashboard-page .dash-kpi-grid > .dash-kpi-card {
-    padding: 15px !important;
+    padding: 14px 16px !important;
   }
 
   .mod-superadmin .page-content .dashboard-page .subscription-top h3,
   .mod-superadmin .page-content .dashboard-page .analytics-top h3 {
-    font-size: 27px;
+    font-size: 26px;
   }
 }
 

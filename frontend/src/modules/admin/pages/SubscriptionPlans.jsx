@@ -38,12 +38,12 @@ export default function SubscriptionPlans() {
   const [showSubModal, setShowSubModal] = useState(false);
   const [showPaymentHistory, setShowPaymentHistory] = useState(false);
 
-  const loadData = useCallback(async ({ silent = false } = {}) => {
+  const loadData = useCallback(async () => {
     if (!hasBackendSession()) {
       setLoading(false);
       return;
     }
-    if (!silent) setLoading(true);
+    setLoading(true);
     setError("");
     try {
       const [planRes, currentRes, historyRes, payRes] = await Promise.all([
@@ -65,8 +65,8 @@ export default function SubscriptionPlans() {
 
   useEffect(() => {
     loadData();
-    const unsub = subscribeLiveSync(["platform", "billing", "organization"], () => {
-      loadData({ silent: true });
+    const unsub = subscribeLiveSync(["platform", "billing", "organization", "all"], () => {
+      loadData();
     });
     return () => {
       if (typeof unsub === "function") unsub();

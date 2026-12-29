@@ -84,7 +84,7 @@ function searchSources() {
 
   const profile = readAdminProfile();
   if (profile.name || profile.email) {
-    results.push(buildResult("Users & Admins", profile.name || profile.email, profile.name || profile.email, `${profile.designation || "Administrator"} · ${profile.email || "Email not provided"}`, "", "/admin/my-space?view=profile", [profile.name, profile.email, profile.designation, profile.department, "admin user"]));
+    results.push(buildResult("Users & Admins", profile.name || profile.email, profile.name || profile.email, `${profile.designation || "Administrator"} · ${profile.email || "Email not provided"}`, "", "/admin/profile", [profile.name, profile.email, profile.designation, profile.department, "admin user"]));
   }
 
   employees.forEach((employee) => {
@@ -212,7 +212,7 @@ function searchSources() {
       text(announcement.title) || announcement.id,
       `${text(announcement.category)} · ${text(announcement.priority)} priority`,
       status,
-      "/admin/announcements",
+      `/admin/announcements/${encodeURIComponent(announcement.id)}`,
       [announcement.id, announcement.title, announcement.shortDescription, announcement.content, announcement.category, announcement.priority, status],
     ));
   });

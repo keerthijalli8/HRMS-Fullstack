@@ -3,12 +3,7 @@ import { NavLink } from "react-router-dom";
 import {
   Bell,
   Building2,
-  CalendarCheck,
-  CalendarClock,
   CalendarDays,
-  CalendarOff,
-  CircleUser,
-  ClipboardCheck,
   FileBarChart2,
   GitBranch,
   KeyRound,
@@ -23,7 +18,6 @@ import {
   TrendingUp,
   UserCog,
   Users,
-  Video,
   Wallet,
   Workflow,
   X,
@@ -41,8 +35,6 @@ const SIDEBAR_GROUPS = [
     title: "Overview",
     items: [
       { title: "Dashboard", path: "/admin/dashboard", icon: LayoutDashboard, end: true, permissionModule: "Dashboard" },
-      { title: "My Space", path: "/admin/my-space", icon: CircleUser },
-      { title: "Meetings", path: "/admin/meetings", icon: Video },
     ],
   },
   {
@@ -52,10 +44,6 @@ const SIDEBAR_GROUPS = [
       { title: "Employees", path: "/admin/employees", icon: Users, permissionModule: "Employees" },
       { title: "Departments", path: "/admin/departments", icon: Building2, end: true, permissionModule: "Departments" },
       { title: "Department Hierarchy", path: "/admin/departments/records", icon: GitBranch, permissionModule: "Departments" },
-      { title: "Attendance", path: "/admin/attendance", icon: CalendarCheck, permissionModule: "Attendance" },
-      { title: "Leave Requests", path: "/admin/leaves", icon: CalendarOff, permissionModule: "Leaves" },
-      { title: "Shifts", path: "/admin/shifts", icon: CalendarClock, permissionModule: "Attendance" },
-      { title: "Timesheets", path: "/admin/timesheets", icon: ClipboardCheck, permissionModule: "Attendance" },
     ],
   },
   {

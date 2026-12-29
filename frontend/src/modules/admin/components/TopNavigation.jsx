@@ -88,11 +88,7 @@ const ADMIN_PAGE_TITLES = [
   ["/admin/help-support", "Help & Support"],
   ["/admin/settings/branding", "Company Branding"],
   ["/admin/settings", "Settings"],
-  ["/admin/my-space", "My Space"],
-  ["/admin/meetings", "Meetings"],
-  ["/admin/shifts", "Shifts"],
-  ["/admin/timesheets", "Timesheets"],
-  ["/admin/calendar", "Holiday Calendar"],
+  ["/admin/profile", "Settings"],
 ];
 
 function getAdminPageTitle(pathname) {
@@ -118,9 +114,21 @@ export default function TopNavigation({ navOpen = false, onOpenNav, hamburgerRef
   const [activeResult, setActiveResult] = useState(0);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
-  const profile = readAdminProfile();
+  const [profile, setProfile] = useState(readAdminProfile);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const results = useMemo(() => groups.flatMap((group) => group.items), [groups]);
+
+  useEffect(() => {
+    const refreshProfile = () => setProfile(readAdminProfile());
+    window.addEventListener("admin-profile-updated", refreshProfile);
+    window.addEventListener("hrms:auth-changed", refreshProfile);
+    window.addEventListener("storage", refreshProfile);
+    return () => {
+      window.removeEventListener("admin-profile-updated", refreshProfile);
+      window.removeEventListener("hrms:auth-changed", refreshProfile);
+      window.removeEventListener("storage", refreshProfile);
+    };
+  }, []);
 
   useEffect(() => {
     const handleOutsidePointer = (event) => {
@@ -318,9 +326,9 @@ export default function TopNavigation({ navOpen = false, onOpenNav, hamburgerRef
                 <small>{profileRole}</small>
               </div>
             </div>
-            <Link to="/admin/my-space?view=profile" onClick={() => setIsProfileOpen(false)}><User size={15} /><span>My profile</span></Link>
+            <Link to="/admin/settings?tab=Profile" onClick={() => setIsProfileOpen(false)}><User size={15} /><span>My profile</span></Link>
             <Link to="/admin/settings" onClick={() => setIsProfileOpen(false)}><Settings size={15} /><span>Settings</span></Link>
-            <Link to="/admin/my-space?view=security" onClick={() => setIsProfileOpen(false)}><KeyRound size={15} /><span>Change password</span></Link>
+            <Link to="/admin/settings?tab=Security" onClick={() => setIsProfileOpen(false)}><KeyRound size={15} /><span>Change password</span></Link>
             <Link to="/admin/support" onClick={() => setIsProfileOpen(false)}><HelpCircle size={15} /><span>Help &amp; support</span></Link>
             <div className="topnav-profile-divider" />
             <LogoutButton className="topnav-profile-logout" />

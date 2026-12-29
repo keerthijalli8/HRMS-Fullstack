@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   AlertCircle,
@@ -15,7 +15,6 @@ import {
   Users,
 } from "lucide-react";
 import { apiClient, hasBackendSession } from "../../../api/index.js";
-import { useLiveRefresh } from "../../../hooks/useLiveData.js";
 
 function formatCurrency(amount, currency = "INR") {
   if (amount === null || amount === undefined || Number.isNaN(Number(amount))) {
@@ -55,12 +54,12 @@ export function LicenseAndPlansPanel() {
   const [showKey, setShowKey] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const loadData = useCallback(async ({ silent = false } = {}) => {
+  const loadData = useCallback(async () => {
     if (!hasBackendSession()) {
       setLoading(false);
       return;
     }
-    if (!silent) setLoading(true);
+    setLoading(true);
     setError("");
     try {
       const [licRes, subRes, plansRes] = await Promise.all([
@@ -87,15 +86,16 @@ export function LicenseAndPlansPanel() {
     }
   }, []);
 
-  useLiveRefresh(loadData, ["billing", "platform", "organization", "employees"]);
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
 
   const handleCopyKey = () => {
     const keyToCopy = license?.licenseKey || license?.maskedKey;
     if (!keyToCopy) return;
-    navigator.clipboard?.writeText(keyToCopy).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    }).catch(() => setShowKey(true));
+    navigator.clipboard?.writeText(keyToCopy);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 2000);
   };
 
   const effectiveStatus = subscription?.status || license?.status || "Pending";
