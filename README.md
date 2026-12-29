@@ -4,6 +4,8 @@ Multi-tenant HRMS application with a React + Vite frontend (`frontend/`), a Fast
 
 > **Version 11.** What changed, the upgrade steps and the known limits are in [`docs/V11-CHANGES.md`](docs/V11-CHANGES.md).
 
+The seven authenticated web dashboards include the shared, read-only HRMS assistant. See [Chatbot architecture, configuration and verification](docs/CHATBOT.md) for supported capabilities and external AI approval settings.
+
 ## Prerequisites
 
 - **Node.js** 18+ and **npm**

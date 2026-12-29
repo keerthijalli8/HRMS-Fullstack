@@ -7,6 +7,7 @@ from app.routers.v1.announcements import router as announcements_router
 from app.routers.v1.attendance import router as attendance_router
 from app.routers.v1.auth import router as auth_router
 from app.routers.v1.billing import router as billing_router
+from app.routers.v1.chatbot import router as chatbot_router
 from app.routers.v1.departments import router as departments_router
 from app.routers.v1.documents_onboarding import router as documents_onboarding_router
 from app.routers.v1.employees import router as employees_router
@@ -34,6 +35,7 @@ from app.routers.v1.workspace import router as workspace_router
 router = APIRouter(prefix="/api/v1")
 router.include_router(health_router)
 router.include_router(auth_router)
+router.include_router(chatbot_router)
 router.include_router(employees_router)
 router.include_router(departments_router)
 router.include_router(organization_router)

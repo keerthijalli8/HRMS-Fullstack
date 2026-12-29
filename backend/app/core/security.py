@@ -1003,6 +1003,21 @@ def get_leave_team_employee_ids(db: Session, user: CurrentUser) -> list[str]:
     return list(ids)
 
 
+def assigned_department_filters(user: CurrentUser, tenant_id: str):
+    """Respect explicit tenant ownership and retain manager-bound legacy departments.
+
+    A legacy department has no stored tenant/organization. Its existing manager
+    ID is authoritative only for that verified employee's organization, and
+    callers still constrain every employee query to the verified tenant.
+    """
+    return (
+        Department.manager_id == user.employee_id,
+        or_(Department.tenant_id == tenant_id, Department.tenant_id.is_(None)),
+        or_(Department.organization_id == user.organization_id, Department.organization_id.is_(None)),
+        func.lower(func.trim(Department.status)) == "active",
+    )
+
+
 def get_leave_accessible_employee_ids(
     db: Session,
     user: CurrentUser,
@@ -1032,8 +1047,8 @@ def get_leave_accessible_employee_ids(
                 == func.lower(func.trim(Employee.department)),
             )
             .where(
-                Department.manager_id == user.employee_id,
-                func.lower(func.trim(Department.status)) == "active",
+                Employee.organization_id == user.organization_id,
+                *assigned_department_filters(user, tenant_id),
             )
         )
         employee_ids = set(db.scalars(stmt).all()) | _direct_report_ids(db, user, tenant_id)
@@ -1043,6 +1058,14 @@ def get_leave_accessible_employee_ids(
         return [user.employee_id]
 
     return list(db.scalars(stmt).all())
+
+
+def active_task_assignee_filters():
+    """Qualification used by the dashboard's task-assignee employee directory."""
+    return (
+        Employee.is_active == 1,
+        func.upper(func.trim(Employee.employment_status)) == "ACTIVE",
+    )
 
 
 def get_task_team_employee_ids(db: Session, user: CurrentUser) -> list[str]:
@@ -1063,8 +1086,8 @@ def get_task_team_employee_ids(db: Session, user: CurrentUser) -> list[str]:
         )
         .where(
             Organization.tenant_id == tenant_id,
-            Department.manager_id == user.employee_id,
-            func.lower(func.trim(Department.status)) == "active",
+            Employee.organization_id == user.organization_id,
+            *assigned_department_filters(user, tenant_id),
             func.lower(func.trim(Organization.status)) == "active",
             func.lower(func.trim(TenantRecord.status)) == "active",
         )

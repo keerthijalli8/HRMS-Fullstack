@@ -225,6 +225,7 @@ export async function apiRequest(
     body,
     headers = {},
     includeAuth = true,
+    notifyMutation = true,
     signal
   } = {}
 ) {
@@ -271,7 +272,7 @@ export async function apiRequest(
 
   const data = await handleResponse(res);
   if (
-    typeof window !== 'undefined' &&
+    notifyMutation && typeof window !== 'undefined' &&
     ['POST', 'PATCH', 'PUT', 'DELETE'].includes(String(method).toUpperCase())
   ) {
     window.dispatchEvent(
