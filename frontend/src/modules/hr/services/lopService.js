@@ -2,7 +2,7 @@
  * Loss of Pay (LOP) Management Service
  * Manual creation, approval workflows, daily rate & deduction calculations,
  * and seamless integration with Payroll and Attendance.
- * 
+ *
  * CORE REQUIREMENT:
  * LOP must ALWAYS be manually created by HR/Admin.
  * Never automatically marked from attendance logs or leave balance.
@@ -11,40 +11,283 @@
 import { apiClient, hasBackendSession } from '../../../api/index.js';
 import { calculateWorkingDays } from './holidayStore.js';
 import { loadAllEmployees } from './teamService.js';
+import { POLICY } from '../utils/payrollCalc.js';
 import { reportSaveError } from '../../../services/saveErrors.js';
 import { currentPayMonth, payMonths } from '../../../shared/payMonths.js';
 
 export const LOP_STORAGE_KEY = "hrms_lop_records_v1";
+export const LOP_SALARY_CACHE_KEY = "hrms_lop_salary_map_v1";
 export const LOP_EVENT_NAME = "hrms_lop_updated";
 
-export async function syncLopFromApi() {
-  if (!hasBackendSession()) return loadLopRecords();
+const MATRIX_SALARY_KEY = "nexora_matrix_salary_structures_v3";
+const LOP_DIVISOR = Number(POLICY?.lopDivisor) > 0 ? Number(POLICY.lopDivisor) : 30;
+
+let lastSyncError = null;
+
+export function getLastLopSyncError() {
+  return lastSyncError;
+}
+
+function dispatchLopUpdated(records) {
+  if (typeof window !== "undefined") {
+    try {
+      window.dispatchEvent(new CustomEvent(LOP_EVENT_NAME, { detail: { records } }));
+    } catch (e) {}
+  }
+}
+
+function toPositiveNumber(raw) {
+  if (raw === null || raw === undefined || typeof raw === "boolean") return 0;
+  if (typeof raw === "number") return Number.isFinite(raw) && raw > 0 ? raw : 0;
+  const text = String(raw).trim();
+  if (!text) return 0;
+  const lakhMatch = text.match(/([\d,.]+)\s*(?:lpa|lakhs?|l)\b/i);
+  if (lakhMatch) {
+    const val = parseFloat(lakhMatch[1].replace(/,/g, ""));
+    return Number.isFinite(val) && val > 0 ? val * 100000 : 0;
+  }
+  const cleaned = text.replace(/[₹,\s]/g, "");
+  const num = Number(cleaned);
+  return Number.isFinite(num) && num > 0 ? num : 0;
+}
+
+function extractMonthlyGrossFromObject(obj) {
+  if (!obj || typeof obj !== "object") return 0;
+  for (const key of ["grossSalary", "grossMonthly", "gross", "monthlyCTC", "monthlyCtc"]) {
+    const val = toPositiveNumber(obj[key]);
+    if (val > 0) return val;
+  }
+  for (const key of ["annualCTC", "annualCtc", "ctc"]) {
+    const val = toPositiveNumber(obj[key]);
+    if (val > 0) return val / 12;
+  }
+  for (const key of ["basicSalary", "basic"]) {
+    const val = toPositiveNumber(obj[key]);
+    if (val > 0) return val;
+  }
+  return 0;
+}
+
+function loadMatrixSalaryMap() {
   try {
-    const res = await apiClient.get("/v1/payroll/lop");
-    const rows = Array.isArray(res?.data) ? res.data : [];
-    const mapped = rows.map((r) => ({
+    const raw = localStorage.getItem(MATRIX_SALARY_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function loadLopSalaryMap() {
+  try {
+    const raw = localStorage.getItem(LOP_SALARY_CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") return parsed;
+    }
+  } catch {}
+  return {};
+}
+
+function saveLopSalaryMap(map) {
+  try {
+    localStorage.setItem(LOP_SALARY_CACHE_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+/**
+ * Sync active salary structures from PostgreSQL so LOP daily rates & deductions
+ * use authoritative server compensation data whenever available.
+ */
+export async function syncSalaryStructuresForLop() {
+  if (!hasBackendSession()) return loadLopSalaryMap();
+  try {
+    const res = await apiClient.get("/v1/payroll/salary-structures?status=Active");
+    const rows = Array.isArray(res?.data) ? res.data : (Array.isArray(res) ? res : []);
+    const map = {};
+    for (const row of rows) {
+      const empId = String(row?.employeeId || row?.employee_id || "").trim();
+      if (!empId) continue;
+      const monthlyGross = extractMonthlyGrossFromObject(row);
+      if (monthlyGross > 0) {
+        map[empId] = {
+          grossSalary: Number(row.grossSalary || monthlyGross) || monthlyGross,
+          basicSalary: Number(row.basicSalary || 0) || 0,
+          monthlyCtc: Number(row.monthlyCtc || 0) || 0,
+          annualCtc: Number(row.annualCtc || 0) || 0,
+          monthlyGross,
+        };
+      }
+    }
+    saveLopSalaryMap(map);
+    const existing = loadLopRecords();
+    if (existing.length > 0) {
+      const recalculated = existing.map((r) => normalizeAndRecalcRecord(r, map));
+      saveLopRecords(recalculated);
+    } else {
+      dispatchLopUpdated(existing);
+    }
+    return map;
+  } catch (err) {
+    // 401/403/404 are handled gracefully without blanking cached salaries or records
+    console.warn("Unable to sync salary structures for LOP:", err?.status || err?.message);
+    return loadLopSalaryMap();
+  }
+}
+
+function normalizeStatus(rawStatus) {
+  const s = String(rawStatus || "").trim();
+  if (!s) return "Pending Approval";
+  if (s.toLowerCase() === "pending" || s.toLowerCase() === "pending approval") return "Pending Approval";
+  return s;
+}
+
+function resolveEmployeeForRecord(employeeId, employees = null) {
+  if (!employeeId) return null;
+  const list = Array.isArray(employees) ? employees : loadAllEmployees();
+  const target = String(employeeId).trim().toLowerCase();
+  return list.find((e) => String(e?.id || e?.employeeId || "").trim().toLowerCase() === target) || null;
+}
+
+/**
+ * Recompute safe numeric lopDays, dailyRate, and totalDeduction for any LOP record.
+ * Never returns NaN or leaves deductions stuck at 0 when salary data is available.
+ */
+export function resolveLopFinancials(record, salaryMap = null, employees = null) {
+  if (!record) return { lopDays: 0, dailyRate: 0, totalDeduction: 0 };
+
+  const rawDays = Number(record.lopDays ?? record.days ?? 0);
+  const lopDays = Number.isFinite(rawDays) && rawDays > 0 ? rawDays : 0;
+
+  let dailyRate = toPositiveNumber(record.dailyRate ?? record.daily_rate);
+  let totalDeduction = toPositiveNumber(record.totalDeduction ?? record.deductionAmount ?? record.deduction_amount);
+
+  if ((dailyRate <= 0 || totalDeduction <= 0) && lopDays > 0) {
+    const emp = resolveEmployeeForRecord(record.employeeId, employees) || {
+      id: record.employeeId,
+      employeeId: record.employeeId,
+      salary: record.salary,
+      grossSalary: record.grossSalary,
+      monthlyCTC: record.monthlyCTC,
+      annualCTC: record.annualCTC,
+      basicSalary: record.basicSalary,
+    };
+    const computedRate = calculateEmployeeDailyRate(emp, salaryMap);
+    if (dailyRate <= 0 && computedRate > 0) {
+      dailyRate = computedRate;
+    }
+    if (totalDeduction <= 0 && dailyRate > 0) {
+      totalDeduction = Math.round(dailyRate * lopDays);
+    } else if (dailyRate <= 0 && totalDeduction > 0) {
+      dailyRate = Math.round(totalDeduction / lopDays);
+    }
+  } else if (totalDeduction <= 0 && dailyRate > 0 && lopDays > 0) {
+    totalDeduction = Math.round(dailyRate * lopDays);
+  }
+
+  return {
+    lopDays: Number(lopDays.toFixed(2)),
+    dailyRate: Math.round(dailyRate),
+    totalDeduction: Math.round(totalDeduction),
+  };
+}
+
+function normalizeAndRecalcRecord(r, salaryMap = null, employees = null) {
+  const emp = resolveEmployeeForRecord(r.employeeId, employees);
+  const financials = resolveLopFinancials(r, salaryMap, employees);
+  const status = normalizeStatus(r.status);
+  return {
+    ...r,
+    id: r.id,
+    employeeId: r.employeeId,
+    employeeName: r.employeeName || emp?.name || r.employeeId,
+    department: r.department || emp?.department || emp?.dept || "General",
+    designation: r.designation || emp?.designation || emp?.role || "Team Member",
+    avatar: r.avatar || emp?.avatar || emp?.profileImage || null,
+    payrollMonth: r.payrollMonth || currentPayMonth(),
+    fromDate: r.fromDate || "",
+    toDate: r.toDate || r.fromDate || "",
+    days: financials.lopDays,
+    lopDays: financials.lopDays,
+    lopType: r.lopType || "Full Day",
+    reason: r.reason || "",
+    remarks: r.remarks || r.reviewedComment || "",
+    dailyRate: financials.dailyRate,
+    deductionAmount: financials.totalDeduction,
+    totalDeduction: financials.totalDeduction,
+    status,
+    approvedBy: r.approvedBy || (status === "Approved" ? r.reviewedBy || null : null),
+    approvedAt: r.approvedAt || null,
+    rejectedBy: r.rejectedBy || (status === "Rejected" ? r.reviewedBy || null : null),
+    rejectionReason: r.rejectionReason || (status === "Rejected" ? r.reviewedComment || "" : ""),
+    createdBy: r.createdBy || "HR Administrator",
+    createdAt: r.createdAt || new Date().toISOString(),
+  };
+}
+
+export async function syncLopFromApi(params = {}) {
+  if (!hasBackendSession()) {
+    lastSyncError = null;
+    return loadLopRecords();
+  }
+  try {
+    const query = new URLSearchParams();
+    if (params.payrollMonth && params.payrollMonth !== "All") query.set("payrollMonth", params.payrollMonth);
+    if (params.department && params.department !== "All") query.set("department", params.department);
+    if (params.status && params.status !== "All") query.set("status", params.status);
+    const qs = query.toString();
+
+    const [lopRes, salaryMap] = await Promise.all([
+      apiClient.get(`/v1/payroll/lop${qs ? `?${qs}` : ""}`),
+      syncSalaryStructuresForLop().catch(() => loadLopSalaryMap()),
+    ]);
+
+    const rows = Array.isArray(lopRes?.data) ? lopRes.data : (Array.isArray(lopRes) ? lopRes : []);
+    const employees = loadAllEmployees();
+    const mapped = rows.map((r) => normalizeAndRecalcRecord({
       id: r.id,
       employeeId: r.employeeId,
       employeeName: r.employeeName || r.employeeId,
-      department: r.department || "Engineering",
+      department: r.department || "General",
+      designation: r.designation,
       payrollMonth: r.payrollMonth,
       fromDate: r.fromDate,
       toDate: r.toDate,
-      days: Number(r.days || 1),
-      lopDays: Number(r.days || r.lopDays || 1),
+      days: Number(r.days ?? r.lopDays ?? 1),
+      lopDays: Number(r.lopDays ?? r.days ?? 1),
       lopType: r.lopType || "Full Day",
       reason: r.reason || "",
-      deductionAmount: Number(r.deductionAmount || 0),
-      totalDeduction: Number(r.deductionAmount || r.totalDeduction || 0),
-      status: r.status === "Pending" ? "Pending Approval" : r.status,
-      approvedBy: r.reviewedBy || null,
+      remarks: r.remarks || r.reviewedComment || "",
+      dailyRate: Number(r.dailyRate || 0),
+      deductionAmount: Number(r.deductionAmount ?? r.totalDeduction ?? 0),
+      totalDeduction: Number(r.totalDeduction ?? r.deductionAmount ?? 0),
+      status: r.status,
+      reviewedBy: r.reviewedBy || null,
+      reviewedComment: r.reviewedComment || null,
+      approvedAt: r.approvedAt || null,
       createdAt: r.createdAt,
-    }));
+      updatedAt: r.updatedAt,
+    }, salaryMap, employees));
+
+    lastSyncError = null;
     saveLopRecords(mapped);
     return mapped;
   } catch (e) {
-    console.warn("Unable to sync LOP records from PostgreSQL:", e);
-    return loadLopRecords();
+    const code = e?.status;
+    if (code === 401) {
+      lastSyncError = "Your session expired. Showing cached LOP records — please sign in again to refresh.";
+    } else if (code === 403) {
+      lastSyncError = e?.data?.message || "You do not have permission to view server LOP records. Showing cached data.";
+    } else if (code === 404) {
+      lastSyncError = "LOP endpoint was not found (404). Showing cached records.";
+    } else {
+      lastSyncError = e?.data?.message || e?.message || "Unable to refresh LOP records from server. Showing cached data.";
+    }
+    console.warn("Unable to sync LOP records from PostgreSQL:", code, lastSyncError);
+    const cached = loadLopRecords();
+    dispatchLopUpdated(cached);
+    return cached;
   }
 }
 
@@ -72,162 +315,28 @@ export const LOP_STATUSES = [
   "Cancelled"
 ];
 
-// Seeded sample LOP records for realistic HR enterprise demonstration mapped to canonical 12 employees
-const INITIAL_LOP_RECORDS = [
-  {
-    id: "LOP-2026-001",
-    employeeId: "EMP-1102",
-    employeeName: "Rohan Varma",
-    department: "Design",
-    designation: "Lead Product Designer",
-    avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150",
-    fromDate: "2026-11-03",
-    toDate: "2026-11-04",
-    lopType: "Full Day",
-    lopDays: 2,
-    excludeHolidaysPolicy: true,
-    dailyRate: 2400,
-    totalDeduction: 4800,
-    reason: "Unapproved Absence",
-    remarks: "Absent during sprint planning without prior communication or approved leave request.",
-    payrollMonth: "November 2026",
-    attachment: "absence_notice_nov3.pdf",
-    attachmentSize: "245 KB",
-    status: "Approved",
-    createdBy: "Meera Reddy (HR Manager)",
-    createdAt: "2026-11-05T10:30:00+05:30",
-    approvedBy: "Meera Reddy (HR Manager)",
-    approvedAt: "2026-11-06T14:15:00+05:30"
-  },
-  {
-    id: "LOP-2026-002",
-    employeeId: "EMP-1401",
-    employeeName: "Ananya Roy",
-    department: "Marketing",
-    designation: "Staff Marketing Strategist",
-    avatar: "https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=150",
-    fromDate: "2026-11-09",
-    toDate: "2026-11-09",
-    lopType: "Half Day (Second Half)",
-    lopDays: 0.5,
-    excludeHolidaysPolicy: true,
-    dailyRate: 2600,
-    totalDeduction: 1300,
-    reason: "Exhausted Leave Balance",
-    remarks: "Casual leave balance exhausted for Q4; employee opted for half-day unpaid absence.",
-    payrollMonth: "November 2026",
-    attachment: null,
-    attachmentSize: null,
-    status: "Pending Approval",
-    createdBy: "Pooja Patel (Senior HRBP)",
-    createdAt: "2026-11-10T11:00:00+05:30"
-  },
-  {
-    id: "LOP-2026-003",
-    employeeId: "EMP-1301",
-    employeeName: "Vikram Malhotra",
-    department: "Sales",
-    designation: "Enterprise Sales Lead",
-    avatar: "https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=150",
-    fromDate: "2026-10-20",
-    toDate: "2026-10-22",
-    lopType: "Full Day",
-    lopDays: 3,
-    excludeHolidaysPolicy: true,
-    dailyRate: 2500,
-    totalDeduction: 7500,
-    reason: "Extended Leave Without Pay",
-    remarks: "Extended festival travel beyond approved return date without manager consent.",
-    payrollMonth: "October 2026",
-    attachment: "festival_extension_log.pdf",
-    attachmentSize: "512 KB",
-    status: "Processed in Payroll",
-    createdBy: "Meera Reddy (HR Manager)",
-    createdAt: "2026-10-23T09:30:00+05:30",
-    approvedBy: "Meera Reddy (HR Manager)",
-    approvedAt: "2026-10-24T16:00:00+05:30",
-    processedAt: "2026-10-31T18:00:00+05:30"
-  },
-  {
-    id: "LOP-2026-004",
-    employeeId: "EMP-1234",
-    employeeName: "Devansh Mehta",
-    department: "Engineering",
-    designation: "Senior Frontend Engineer",
-    avatar: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150",
-    fromDate: "2026-11-02",
-    toDate: "2026-11-02",
-    lopType: "Full Day",
-    lopDays: 1,
-    excludeHolidaysPolicy: true,
-    dailyRate: 2200,
-    totalDeduction: 2200,
-    reason: "Disciplinary Action",
-    remarks: "Mandatory statutory compliance audit day unattended without prior intimation.",
-    payrollMonth: "November 2026",
-    attachment: "compliance_audit_absence.pdf",
-    attachmentSize: "310 KB",
-    status: "Pending Approval",
-    createdBy: "Pooja Patel (Senior HRBP)",
-    createdAt: "2026-11-03T16:45:00+05:30"
-  },
-  {
-    id: "LOP-2026-005",
-    employeeId: "EMP-1145",
-    employeeName: "Sneha Nair",
-    department: "Engineering",
-    designation: "DevOps Specialist",
-    avatar: "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150",
-    fromDate: "2026-10-15",
-    toDate: "2026-10-16",
-    lopType: "Full Day",
-    lopDays: 2,
-    excludeHolidaysPolicy: true,
-    dailyRate: 3100,
-    totalDeduction: 6200,
-    reason: "Personal Emergency (Unpaid)",
-    remarks: "Emergency medical hospitalization after paid sick leave quota exhausted.",
-    payrollMonth: "October 2026",
-    attachment: "medical_records_summary.pdf",
-    attachmentSize: "840 KB",
-    status: "Rejected",
-    createdBy: "Pooja Patel (Senior HRBP)",
-    createdAt: "2026-10-17T11:00:00+05:30",
-    rejectedBy: "Meera Reddy (HR Manager)",
-    rejectionReason: "Management approved 2 days ex-gratia special compassionate leave.",
-    rejectedAt: "2026-10-18T10:15:00+05:30"
-  }
-];
-
-// Helper: Read records from localStorage or seed
+// Helper: Read records from localStorage and normalize financials
 export function loadLopRecords() {
-  const backend = hasBackendSession();
   try {
     const raw = localStorage.getItem(LOP_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && (parsed.length > 0 || backend)) {
-        return parsed;
+      if (Array.isArray(parsed)) {
+        const salaryMap = loadLopSalaryMap();
+        return parsed.map((r) => normalizeAndRecalcRecord(r, salaryMap));
       }
     }
   } catch (e) {
-    console.warn("[lopService] Error loading records, fallback to initial seed:", e);
+    console.warn("[lopService] Error loading records:", e);
   }
-
-  if (backend) {
-    return [];
-  }
-
   return [];
 }
 
 // Helper: Save records and notify subscribers
 export function saveLopRecords(records) {
   try {
-    localStorage.setItem(LOP_STORAGE_KEY, JSON.stringify(records));
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent(LOP_EVENT_NAME, { detail: { records } }));
-    }
+    localStorage.setItem(LOP_STORAGE_KEY, JSON.stringify(Array.isArray(records) ? records : []));
+    dispatchLopUpdated(records);
   } catch (e) {
     console.error("[lopService] Failed to save LOP records:", e);
   }
@@ -248,31 +357,66 @@ export function subscribeLop(callback) {
 }
 
 /**
- * Calculate standard employee daily rate for LOP calculations
- * Indian IT Standard: Monthly Basic / 30
+ * Calculate standard employee daily rate for LOP calculations.
+ * Mirrors backend payroll_service.py & payrollCalc.js: monthlyGross / POLICY.lopDivisor (30).
+ * Safely handles SalaryStructure cache, objects, numeric strings, and "₹6.5L" strings without returning NaN.
  */
-export function calculateEmployeeDailyRate(employee) {
+export function calculateEmployeeDailyRate(employee, salaryMap = null) {
   if (!employee) return 0;
 
-  // BUG-024: Do not invent a 145000 default salary when salary data is unavailable.
-  let basic = 0;
-  if (employee?.salary) {
-    const match = String(employee.salary).match(/₹?([\d.]+)\s*L/);
-    if (match) {
-      const annualLakh = parseFloat(match[1]);
-      const monthlyCTC = (annualLakh * 100000) / 12;
-      basic = Math.round(monthlyCTC * 0.40);
-    }
-  } else if (typeof employee?.basicSalary === "number") {
-    basic = employee.basicSalary;
+  const empId = String(employee.id || employee.employeeId || "").trim();
+  let monthlyGross = 0;
+
+  // 1. Authoritative PostgreSQL active salary structure cache
+  const sMap = salaryMap || loadLopSalaryMap();
+  if (empId && sMap && sMap[empId]) {
+    monthlyGross = toPositiveNumber(sMap[empId].monthlyGross) || extractMonthlyGrossFromObject(sMap[empId]);
   }
-  
-  return Math.round(basic / 30);
+
+  // 2. Direct numeric/string fields on employee record
+  if (monthlyGross <= 0) {
+    monthlyGross = extractMonthlyGrossFromObject(employee);
+  }
+
+  // 3. Nested salary or salary_breakdown object (or string like "₹6.5L" / "65000")
+  if (monthlyGross <= 0 && employee.salary !== undefined && employee.salary !== null) {
+    if (typeof employee.salary === "object") {
+      monthlyGross = extractMonthlyGrossFromObject(employee.salary);
+    } else {
+      const rawStr = String(employee.salary).trim();
+      const val = toPositiveNumber(rawStr);
+      if (val > 0) {
+        monthlyGross = /lpa|lakh|l\b/i.test(rawStr) || val > 300000 ? val / 12 : val;
+      }
+    }
+  }
+
+  if (monthlyGross <= 0 && employee.salary_breakdown && typeof employee.salary_breakdown === "object") {
+    monthlyGross = extractMonthlyGrossFromObject(employee.salary_breakdown);
+  }
+
+  // 4. Nested profile JSON fields (if raw backend employee shape is passed)
+  if (monthlyGross <= 0 && employee.profile && typeof employee.profile === "object") {
+    monthlyGross = extractMonthlyGrossFromObject(employee.profile)
+      || extractMonthlyGrossFromObject(employee.profile.salary)
+      || extractMonthlyGrossFromObject(employee.profile.salary_breakdown);
+  }
+
+  // 5. Fallback to PayrollView matrix salary structure saved locally
+  if (monthlyGross <= 0 && empId) {
+    const matrixMap = loadMatrixSalaryMap();
+    if (matrixMap[empId]) {
+      monthlyGross = extractMonthlyGrossFromObject(matrixMap[empId]);
+    }
+  }
+
+  if (!Number.isFinite(monthlyGross) || monthlyGross <= 0) return 0;
+  return Math.round(monthlyGross / LOP_DIVISOR);
 }
 
 /**
- * Calculate working LOP days between two dates
- * Optionally accounts for weekly offs and company holidays via holidayStore
+ * Calculate working LOP days between two dates.
+ * Optionally accounts for weekly offs and company holidays via holidayStore.
  */
 export function calculateLopDays(fromDate, toDate, lopType = "Full Day", excludeHolidaysPolicy = true, location = "All India") {
   if (!fromDate || !toDate) return 0;
@@ -280,21 +424,19 @@ export function calculateLopDays(fromDate, toDate, lopType = "Full Day", exclude
 
   let days = 0;
   if (excludeHolidaysPolicy) {
-    // Exclude weekends & active official company holidays
     days = calculateWorkingDays(fromDate, toDate, location);
   } else {
-    // Pure calendar days
     const start = new Date(`${fromDate}T00:00:00+05:30`);
     const end = new Date(`${toDate}T00:00:00+05:30`);
     const diffTime = Math.abs(end.getTime() - start.getTime());
     days = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
   }
 
-  if (lopType.includes("Half Day")) {
-    return days * 0.5;
+  if (String(lopType || "").includes("Half Day")) {
+    return Number((days * 0.5).toFixed(2));
   }
 
-  return days;
+  return Number(days.toFixed(2));
 }
 
 /**
@@ -302,18 +444,19 @@ export function calculateLopDays(fromDate, toDate, lopType = "Full Day", exclude
  */
 export function getLopRecords(filters = {}) {
   const records = loadLopRecords();
-  return records.filter(item => {
+  return records.filter((item) => {
     if (filters.search) {
       const q = filters.search.toLowerCase().trim();
       const matchName = (item.employeeName || "").toLowerCase().includes(q);
       const matchId = (item.employeeId || "").toLowerCase().includes(q);
       const matchLopId = (item.id || "").toLowerCase().includes(q);
       const matchReason = (item.reason || "").toLowerCase().includes(q);
-      if (!matchName && !matchId && !matchLopId && !matchReason) return false;
+      const matchDept = (item.department || "").toLowerCase().includes(q);
+      if (!matchName && !matchId && !matchLopId && !matchReason && !matchDept) return false;
     }
 
     if (filters.department && filters.department !== "All") {
-      if (item.department !== filters.department) return false;
+      if ((item.department || "").toLowerCase() !== filters.department.toLowerCase()) return false;
     }
 
     if (filters.status && filters.status !== "All") {
@@ -321,11 +464,11 @@ export function getLopRecords(filters = {}) {
     }
 
     if (filters.payrollMonth && filters.payrollMonth !== "All") {
-      if (item.payrollMonth !== filters.payrollMonth) return false;
+      if ((item.payrollMonth || "").toLowerCase() !== filters.payrollMonth.toLowerCase()) return false;
     }
 
     if (filters.lopType && filters.lopType !== "All") {
-      if (!item.lopType.startsWith(filters.lopType)) return false;
+      if (!(item.lopType || "").startsWith(filters.lopType)) return false;
     }
 
     return true;
@@ -335,30 +478,34 @@ export function getLopRecords(filters = {}) {
 /**
  * Get LOP summary metrics for Dashboard cards
  */
-export function getLopSummary(payrollMonth = "November 2026") {
+export function getLopSummary(payrollMonth = currentPayMonth()) {
   const records = loadLopRecords();
-  
-  // All-time and month-specific metrics
-  const monthRecords = payrollMonth === "All" 
-    ? records 
-    : records.filter(r => r.payrollMonth === payrollMonth);
+
+  const monthRecords = payrollMonth === "All"
+    ? records
+    : records.filter((r) => (r.payrollMonth || "").toLowerCase() === String(payrollMonth || "").toLowerCase());
 
   const approvedOrProcessed = monthRecords.filter(
-    r => r.status === "Approved" || r.status === "Processed in Payroll"
+    (r) => r.status === "Approved" || r.status === "Processed in Payroll"
   );
+  const pendingInMonth = monthRecords.filter((r) => r.status === "Pending Approval");
 
   const totalRecords = monthRecords.length;
   const totalDays = approvedOrProcessed.reduce((acc, r) => acc + (Number(r.lopDays) || 0), 0);
   const totalDeductions = approvedOrProcessed.reduce((acc, r) => acc + (Number(r.totalDeduction) || 0), 0);
-  const pendingApprovals = records.filter(r => r.status === "Pending Approval").length;
-  const approvedRecords = monthRecords.filter(r => r.status === "Approved").length;
+  const pendingDeductions = pendingInMonth.reduce((acc, r) => acc + (Number(r.totalDeduction) || 0), 0);
+  const pendingApprovals = records.filter((r) => r.status === "Pending Approval").length;
+  const approvedRecords = approvedOrProcessed.length;
 
   return {
     totalRecords,
     totalDays: Number(totalDays.toFixed(1)),
     pendingApprovals,
+    pendingInMonthCount: pendingInMonth.length,
     approvedRecords,
-    totalDeductions,
+    totalDeductions: Math.round(totalDeductions),
+    pendingDeductions: Math.round(pendingDeductions),
+    totalEstimatedDeductions: Math.round(totalDeductions + pendingDeductions),
     totalRecordsAllTime: records.length,
     allPendingApprovals: pendingApprovals
   };
@@ -371,23 +518,24 @@ export function getMonthlyLopStats() {
   const records = loadLopRecords();
   const monthsMap = new Map();
 
-  // Known recent months
   const defaultMonths = payMonths(3).reverse();
-  defaultMonths.forEach(m => {
-    monthsMap.set(m, { month: m, totalRecords: 0, totalDays: 0, totalDeduction: 0, approvedCount: 0 });
+  defaultMonths.forEach((m) => {
+    monthsMap.set(m, { month: m, totalRecords: 0, totalDays: 0, totalDeduction: 0, pendingDeduction: 0, approvedCount: 0 });
   });
 
-  records.forEach(r => {
+  records.forEach((r) => {
     const m = r.payrollMonth || currentPayMonth();
     if (!monthsMap.has(m)) {
-      monthsMap.set(m, { month: m, totalRecords: 0, totalDays: 0, totalDeduction: 0, approvedCount: 0 });
+      monthsMap.set(m, { month: m, totalRecords: 0, totalDays: 0, totalDeduction: 0, pendingDeduction: 0, approvedCount: 0 });
     }
     const stat = monthsMap.get(m);
     stat.totalRecords++;
     if (r.status === "Approved" || r.status === "Processed in Payroll") {
-      stat.totalDays += Number(r.lopDays) || 0;
+      stat.totalDays = Number((stat.totalDays + (Number(r.lopDays) || 0)).toFixed(2));
       stat.totalDeduction += Number(r.totalDeduction) || 0;
       stat.approvedCount++;
+    } else if (r.status === "Pending Approval") {
+      stat.pendingDeduction += Number(r.totalDeduction) || 0;
     }
   });
 
@@ -397,14 +545,14 @@ export function getMonthlyLopStats() {
 /**
  * Get Department-wise breakdown for overview & reports
  */
-export function getDepartmentLopSummary(payrollMonth = "November 2026") {
+export function getDepartmentLopSummary(payrollMonth = currentPayMonth()) {
   const records = loadLopRecords();
   const filtered = payrollMonth === "All"
     ? records
-    : records.filter(r => r.payrollMonth === payrollMonth);
+    : records.filter((r) => (r.payrollMonth || "").toLowerCase() === String(payrollMonth || "").toLowerCase());
 
   const deptMap = new Map();
-  filtered.forEach(r => {
+  filtered.forEach((r) => {
     const dept = r.department || "Other";
     if (!deptMap.has(dept)) {
       deptMap.set(dept, {
@@ -412,6 +560,7 @@ export function getDepartmentLopSummary(payrollMonth = "November 2026") {
         affectedEmployees: new Set(),
         totalDays: 0,
         totalDeduction: 0,
+        pendingDeduction: 0,
         recordCount: 0
       });
     }
@@ -421,16 +570,19 @@ export function getDepartmentLopSummary(payrollMonth = "November 2026") {
     if (r.status === "Approved" || r.status === "Processed in Payroll") {
       d.totalDays += Number(r.lopDays) || 0;
       d.totalDeduction += Number(r.totalDeduction) || 0;
+    } else if (r.status === "Pending Approval") {
+      d.pendingDeduction += Number(r.totalDeduction) || 0;
     }
   });
 
-  return Array.from(deptMap.values()).map(d => ({
+  return Array.from(deptMap.values()).map((d) => ({
     department: d.department,
     employeeCount: d.affectedEmployees.size,
     totalDays: Number(d.totalDays.toFixed(1)),
-    totalDeduction: d.totalDeduction,
+    totalDeduction: Math.round(d.totalDeduction),
+    pendingDeduction: Math.round(d.pendingDeduction),
     recordCount: d.recordCount
-  })).sort((a, b) => b.totalDeduction - a.totalDeduction);
+  })).sort((a, b) => (b.totalDeduction + b.pendingDeduction) - (a.totalDeduction + a.pendingDeduction));
 }
 
 /**
@@ -438,21 +590,24 @@ export function getDepartmentLopSummary(payrollMonth = "November 2026") {
  */
 export function getPendingLopCount() {
   const records = loadLopRecords();
-  return records.filter(r => r.status === "Pending Approval").length;
+  return records.filter((r) => r.status === "Pending Approval").length;
 }
 
 /**
- * Manually Create a new LOP record (HR/Admin only)
+ * Manually Create a new LOP record (HR/Admin/Manager only).
+ * Persists to PostgreSQL when a backend session is active before reporting success.
  */
-export function createLopRecord(payload, currentUser) {
-  // Validate caller permissions
+export async function createLopRecord(payload, currentUser) {
   const role = (currentUser?.systemRole || currentUser?.role || "").toLowerCase();
-  const isHRorAdmin = role.includes("hr") || role.includes("admin") || role.includes("director");
-  if (!isHRorAdmin) {
+  const isAuthorized =
+    role.includes("hr") ||
+    role.includes("admin") ||
+    role.includes("director") ||
+    role.includes("manager");
+  if (!isAuthorized) {
     return { ok: false, error: "Unauthorized: Only HR or Admin can manually create LOP records." };
   }
 
-  // Validate mandatory fields
   if (!payload.employeeId) {
     return { ok: false, error: "Please select an employee." };
   }
@@ -464,30 +619,93 @@ export function createLopRecord(payload, currentUser) {
   }
 
   const lopDays = Number(payload.lopDays);
-  if (!lopDays || lopDays <= 0) {
+  if (!Number.isFinite(lopDays) || lopDays <= 0) {
     return { ok: false, error: "Calculated LOP Days must be greater than 0." };
   }
 
   const employees = loadAllEmployees();
-  const emp = employees.find(e => (e.id || e.employeeId) === payload.employeeId);
+  const emp = resolveEmployeeForRecord(payload.employeeId, employees);
+  const salaryMap = loadLopSalaryMap();
   const employeeName = emp ? (emp.name || `${emp.firstName || ''} ${emp.lastName || ''}`.trim()) : payload.employeeName || "Employee";
   const department = emp?.department || emp?.dept || payload.department || "General";
-  const designation = emp?.designation || emp?.role || "Team Member";
-  const avatar = emp?.avatar || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150";
+  const designation = emp?.designation || emp?.role || payload.designation || "Team Member";
+  const avatar = emp?.avatar || emp?.profileImage || null;
 
-  const dailyRate = Number(payload.dailyRate) || calculateEmployeeDailyRate(emp);
-  const totalDeduction = Number(payload.totalDeduction) || Math.round(lopDays * dailyRate);
+  const computedDailyRate = calculateEmployeeDailyRate(emp || payload, salaryMap);
+  const dailyRate = Math.round(toPositiveNumber(payload.dailyRate) || computedDailyRate);
+  const totalDeduction = Math.round(toPositiveNumber(payload.totalDeduction) || (dailyRate > 0 ? lopDays * dailyRate : 0));
 
-  const records = loadLopRecords();
-  const newId = `LOP-2026-${String(records.length + 1).padStart(3, '0')}`;
-
-  const creatorName = currentUser?.name 
+  const creatorName = currentUser?.name
     ? `${currentUser.name} (${currentUser.role || currentUser.systemRole || 'HR'})`
     : "HR Administrator";
 
-  const isDirectApproval = Boolean(payload.directApprove && (role.includes("manager") || role.includes("admin")));
+  const isDirectApproval = Boolean(payload.directApprove && isAuthorized);
+  const payrollMonth = payload.payrollMonth || currentPayMonth();
 
-  const newRecord = {
+  if (hasBackendSession()) {
+    try {
+      const res = await apiClient.post("/v1/payroll/lop", {
+        employeeId: payload.employeeId,
+        employeeName,
+        department,
+        payrollMonth,
+        fromDate: payload.fromDate,
+        toDate: payload.toDate,
+        days: Number(lopDays),
+        lopType: payload.lopType || "Full Day",
+        reason: payload.reason || "Unapproved Absence",
+        remarks: (payload.remarks || "").trim() || undefined,
+        dailyRate: dailyRate > 0 ? dailyRate : undefined,
+        deductionAmount: totalDeduction > 0 ? totalDeduction : 0,
+        directApprove: isDirectApproval,
+      });
+
+      const serverRow = res?.data || {};
+      const persisted = normalizeAndRecalcRecord({
+        ...serverRow,
+        id: serverRow.id || res?.id,
+        employeeId: serverRow.employeeId || payload.employeeId,
+        employeeName: serverRow.employeeName || employeeName,
+        department: serverRow.department || department,
+        designation: serverRow.designation || designation,
+        avatar,
+        payrollMonth: serverRow.payrollMonth || payrollMonth,
+        fromDate: serverRow.fromDate || payload.fromDate,
+        toDate: serverRow.toDate || payload.toDate,
+        days: Number(serverRow.days ?? lopDays),
+        lopDays: Number(serverRow.lopDays ?? serverRow.days ?? lopDays),
+        lopType: serverRow.lopType || payload.lopType || "Full Day",
+        reason: serverRow.reason || payload.reason || "Unapproved Absence",
+        remarks: serverRow.remarks || payload.remarks || "",
+        dailyRate: Number(serverRow.dailyRate || dailyRate),
+        deductionAmount: Number(serverRow.deductionAmount ?? totalDeduction),
+        totalDeduction: Number(serverRow.totalDeduction ?? serverRow.deductionAmount ?? totalDeduction),
+        status: serverRow.status || (isDirectApproval ? "Approved" : "Pending"),
+        createdBy: creatorName,
+        createdAt: serverRow.createdAt || new Date().toISOString(),
+        approvedBy: serverRow.status === "Approved" || isDirectApproval ? creatorName : null,
+        approvedAt: serverRow.approvedAt || (isDirectApproval ? new Date().toISOString() : null),
+      }, salaryMap, employees);
+
+      const records = loadLopRecords().filter((item) => item.id !== persisted.id);
+      saveLopRecords([persisted, ...records]);
+      lastSyncError = null;
+      return { ok: true, record: persisted };
+    } catch (err) {
+      reportSaveError('Loss of pay record')(err);
+      const message =
+        err?.data?.message ||
+        err?.data?.error ||
+        err?.message ||
+        "Failed to save LOP record to server.";
+      return { ok: false, error: message };
+    }
+  }
+
+  // Offline / local dev fallback (no backend session)
+  const records = loadLopRecords();
+  const newId = `LOP-${new Date().getFullYear()}-${String(records.length + 1).padStart(3, '0')}`;
+  const newRecord = normalizeAndRecalcRecord({
     id: newId,
     employeeId: payload.employeeId,
     employeeName,
@@ -503,7 +721,7 @@ export function createLopRecord(payload, currentUser) {
     totalDeduction,
     reason: payload.reason || "Unapproved Absence",
     remarks: payload.remarks || "",
-    payrollMonth: payload.payrollMonth || "November 2026",
+    payrollMonth,
     attachment: payload.attachment || null,
     attachmentSize: payload.attachmentSize || null,
     status: isDirectApproval ? "Approved" : "Pending Approval",
@@ -511,87 +729,87 @@ export function createLopRecord(payload, currentUser) {
     createdAt: new Date().toISOString(),
     approvedBy: isDirectApproval ? creatorName : null,
     approvedAt: isDirectApproval ? new Date().toISOString() : null
-  };
+  }, salaryMap, employees);
 
-  const updated = [newRecord, ...records];
-  saveLopRecords(updated);
-
-  if (hasBackendSession()) {
-    apiClient
-      .post("/v1/payroll/lop", {
-        employeeId: newRecord.employeeId,
-        employeeName: newRecord.employeeName,
-        department: newRecord.department,
-        payrollMonth: newRecord.payrollMonth,
-        fromDate: newRecord.fromDate,
-        toDate: newRecord.toDate,
-        days: Number(newRecord.lopDays ?? newRecord.days ?? 1),
-        lopType: newRecord.lopType,
-        reason: newRecord.reason,
-        deductionAmount: Number(newRecord.totalDeduction ?? newRecord.deductionAmount ?? 0),
-      })
-      .then((res) => {
-        if (res?.id) {
-          saveLopRecords(loadLopRecords().map((item) => (item.id === newRecord.id ? { ...item, id: res.id } : item)));
-          // SEC-06: Persist admin direct approval to backend instead of leaving server status Pending.
-          if (isDirectApproval) {
-            return apiClient.patch(`/v1/payroll/lop/${res.id}`, { status: "Approved" }).catch(reportSaveError('Loss of pay approval'));
-          }
-        }
-        return undefined;
-      })
-      .catch(reportSaveError('Loss of pay record'));
-  }
-
+  saveLopRecords([newRecord, ...records]);
   return { ok: true, record: newRecord };
 }
 
 /**
  * Approve a pending LOP record
  */
-export function approveLopRecord(id, currentUser) {
+export async function approveLopRecord(id, currentUser) {
   const records = loadLopRecords();
-  const index = records.findIndex(r => r.id === id);
+  const index = records.findIndex((r) => r.id === id);
   if (index === -1) {
     return { ok: false, error: "LOP record not found." };
   }
 
-  const approverName = currentUser?.name 
+  const approverName = currentUser?.name
     ? `${currentUser.name} (${currentUser.role || currentUser.systemRole || 'HR'})`
     : "HR Manager";
 
-  const updatedRecord = {
+  if (hasBackendSession() && String(id).startsWith("LOP_")) {
+    try {
+      const res = await apiClient.patch(`/v1/payroll/lop/${encodeURIComponent(id)}`, { status: "Approved" });
+      const serverRow = res?.data || {};
+      const updatedRecord = normalizeAndRecalcRecord({
+        ...records[index],
+        ...serverRow,
+        status: "Approved",
+        approvedBy: approverName,
+        approvedAt: serverRow.approvedAt || new Date().toISOString(),
+      });
+      records[index] = updatedRecord;
+      saveLopRecords([...records]);
+      return { ok: true, record: updatedRecord };
+    } catch (err) {
+      reportSaveError('Loss of pay record')(err);
+      return { ok: false, error: err?.data?.message || err?.message || "Failed to approve LOP record." };
+    }
+  }
+
+  const updatedRecord = normalizeAndRecalcRecord({
     ...records[index],
     status: "Approved",
     approvedBy: approverName,
     approvedAt: new Date().toISOString()
-  };
+  });
 
   records[index] = updatedRecord;
-  saveLopRecords(records);
-  if (hasBackendSession() && String(id).startsWith("LOP_")) {
-    apiClient.patch(`/v1/payroll/lop/${encodeURIComponent(id)}`, { status: "Approved" }).catch(reportSaveError('Loss of pay record'));
-  }
+  saveLopRecords([...records]);
   return { ok: true, record: updatedRecord };
 }
 
 /**
  * Reject a pending LOP record with comments
  */
-export function rejectLopRecord(id, rejectionReason, currentUser) {
+export async function rejectLopRecord(id, rejectionReason, currentUser) {
   if (!rejectionReason || !rejectionReason.trim()) {
     return { ok: false, error: "Rejection reason / comments are mandatory." };
   }
 
   const records = loadLopRecords();
-  const index = records.findIndex(r => r.id === id);
+  const index = records.findIndex((r) => r.id === id);
   if (index === -1) {
     return { ok: false, error: "LOP record not found." };
   }
 
-  const rejecterName = currentUser?.name 
+  const rejecterName = currentUser?.name
     ? `${currentUser.name} (${currentUser.role || currentUser.systemRole || 'HR'})`
     : "HR Administrator";
+
+  if (hasBackendSession() && String(id).startsWith("LOP_")) {
+    try {
+      await apiClient.patch(`/v1/payroll/lop/${encodeURIComponent(id)}`, {
+        status: "Rejected",
+        comment: rejectionReason.trim(),
+      });
+    } catch (err) {
+      reportSaveError('Loss of pay record')(err);
+      return { ok: false, error: err?.data?.message || err?.message || "Failed to reject LOP record." };
+    }
+  }
 
   const updatedRecord = {
     ...records[index],
@@ -602,21 +820,27 @@ export function rejectLopRecord(id, rejectionReason, currentUser) {
   };
 
   records[index] = updatedRecord;
-  saveLopRecords(records);
-  if (hasBackendSession() && String(id).startsWith("LOP_")) {
-    apiClient.patch(`/v1/payroll/lop/${encodeURIComponent(id)}`, { status: "Rejected", comment: rejectionReason.trim() }).catch(reportSaveError('Loss of pay record'));
-  }
+  saveLopRecords([...records]);
   return { ok: true, record: updatedRecord };
 }
 
 /**
  * Cancel an LOP record
  */
-export function cancelLopRecord(id, currentUser) {
+export async function cancelLopRecord(id, currentUser) {
   const records = loadLopRecords();
-  const index = records.findIndex(r => r.id === id);
+  const index = records.findIndex((r) => r.id === id);
   if (index === -1) {
     return { ok: false, error: "LOP record not found." };
+  }
+
+  if (hasBackendSession() && String(id).startsWith("LOP_")) {
+    try {
+      await apiClient.patch(`/v1/payroll/lop/${encodeURIComponent(id)}`, { status: "Cancelled" });
+    } catch (err) {
+      reportSaveError('Loss of pay record')(err);
+      return { ok: false, error: err?.data?.message || err?.message || "Failed to cancel LOP record." };
+    }
   }
 
   const cancellerName = currentUser?.name || "HR Admin";
@@ -628,10 +852,7 @@ export function cancelLopRecord(id, currentUser) {
   };
 
   records[index] = updatedRecord;
-  saveLopRecords(records);
-  if (hasBackendSession() && String(id).startsWith("LOP_")) {
-    apiClient.patch(`/v1/payroll/lop/${encodeURIComponent(id)}`, { status: "Cancelled" }).catch(reportSaveError('Loss of pay record'));
-  }
+  saveLopRecords([...records]);
   return { ok: true, record: updatedRecord };
 }
 
@@ -644,7 +865,7 @@ export function markLopAsProcessed(ids = []) {
   const idSet = new Set(ids);
   const now = new Date().toISOString();
 
-  const updated = records.map(r => {
+  const updated = records.map((r) => {
     if (idSet.has(r.id) && r.status === "Approved") {
       return { ...r, status: "Processed in Payroll", processedAt: now };
     }
@@ -658,13 +879,14 @@ export function markLopAsProcessed(ids = []) {
  * Query approved LOP deduction for a given employee in a specific payCycle
  * Reused by Payroll & Payslip generation
  */
-export function getApprovedLopForEmployee(employeeId, payCycle = "November 2026") {
+export function getApprovedLopForEmployee(employeeId, payCycle = currentPayMonth()) {
   if (!employeeId) return { totalLopDays: 0, totalLopDeduction: 0, records: [] };
 
   const records = loadLopRecords();
-  const empRecords = records.filter(r => 
-    (r.employeeId === employeeId || r.employeeId?.toLowerCase() === employeeId?.toLowerCase()) &&
-    (r.payrollMonth === payCycle || payCycle === "All") &&
+  const target = String(employeeId).trim().toLowerCase();
+  const empRecords = records.filter((r) =>
+    String(r.employeeId || "").trim().toLowerCase() === target &&
+    ((r.payrollMonth || "").toLowerCase() === String(payCycle || "").toLowerCase() || payCycle === "All") &&
     (r.status === "Approved" || r.status === "Processed in Payroll")
   );
 
@@ -673,7 +895,7 @@ export function getApprovedLopForEmployee(employeeId, payCycle = "November 2026"
 
   return {
     totalLopDays: Number(totalLopDays.toFixed(1)),
-    totalLopDeduction,
+    totalLopDeduction: Math.round(totalLopDeduction),
     records: empRecords
   };
 }
@@ -711,7 +933,7 @@ export function exportLopToCSV(records) {
     return str;
   };
 
-  const rows = records.map(r => [
+  const rows = records.map((r) => [
     escapeCsv(r.id),
     escapeCsv(r.employeeId),
     escapeCsv(r.employeeName),

@@ -1,20 +1,43 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Icon } from '../Icon.jsx';
 import { PrimaryButton, SecondaryButton } from '../Buttons.jsx';
 import { Select } from '../Select.jsx';
 import { formatCurrency } from '../../utils/format.js';
-import { loadAllEmployees } from '../../services/teamService.js';
-import { 
-  LOP_REASONS, 
-  LOP_TYPES, 
-  calculateEmployeeDailyRate, 
-  calculateLopDays, 
-  createLopRecord 
+import { loadAllEmployees, subscribeTeamStore } from '../../services/teamService.js';
+import { syncEmployeesFromApi, subscribeEmployeesStore } from '../../services/employeeStore.js';
+import {
+  LOP_REASONS,
+  LOP_TYPES,
+  calculateEmployeeDailyRate,
+  calculateLopDays,
+  createLopRecord,
+  loadLopSalaryMap,
+  subscribeLop,
+  syncSalaryStructuresForLop,
 } from '../../services/lopService.js';
 import { currentPayMonth, payMonths } from '../../../../shared/payMonths.js';
 
 export const MarkLopForm = ({ currentUser, onTriggerToast, onSuccess, onCancel }) => {
-  const allEmployees = useMemo(() => loadAllEmployees(), []);
+  const [employeeRev, setEmployeeRev] = useState(0);
+  const [salaryRev, setSalaryRev] = useState(0);
+
+  useEffect(() => {
+    const unsubEmp = subscribeEmployeesStore(() => setEmployeeRev((n) => n + 1));
+    const unsubTeam = subscribeTeamStore(() => setEmployeeRev((n) => n + 1));
+    const unsubLop = subscribeLop(() => setSalaryRev((n) => n + 1));
+    syncEmployeesFromApi().catch(() => {});
+    syncSalaryStructuresForLop()
+      .then(() => setSalaryRev((n) => n + 1))
+      .catch(() => {});
+    return () => {
+      unsubEmp();
+      unsubTeam();
+      unsubLop();
+    };
+  }, []);
+
+  const allEmployees = useMemo(() => loadAllEmployees(), [employeeRev]);
+  const salaryMap = useMemo(() => loadLopSalaryMap(), [salaryRev]);
 
   // Form State
   const [employeeSearch, setEmployeeSearch] = useState("");
@@ -44,27 +67,31 @@ export const MarkLopForm = ({ currentUser, onTriggerToast, onSuccess, onCancel }
   const [error, setError] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Check if current user is HR Manager or Admin
+  // Check if current user can directly approve
   const userRole = (currentUser?.systemRole || currentUser?.role || "").toLowerCase();
-  const canDirectApprove = userRole.includes("manager") || userRole.includes("admin") || userRole.includes("lead");
+  const canDirectApprove =
+    userRole.includes("hr") ||
+    userRole.includes("manager") ||
+    userRole.includes("admin") ||
+    userRole.includes("director");
 
-  // Filtered employees for dropdown
+  // Filtered employees for dropdown (show ALL matching employees without truncation)
   const filteredEmployees = useMemo(() => {
-    if (!employeeSearch.trim()) return allEmployees.slice(0, 8);
+    if (!employeeSearch.trim()) return allEmployees;
     const q = employeeSearch.toLowerCase().trim();
-    return allEmployees.filter(e => {
+    return allEmployees.filter((e) => {
       const name = (e.name || `${e.firstName || ''} ${e.lastName || ''}`).toLowerCase();
       const id = (e.id || e.employeeId || "").toLowerCase();
       const dept = (e.department || e.dept || "").toLowerCase();
       return name.includes(q) || id.includes(q) || dept.includes(q);
-    }).slice(0, 8);
+    });
   }, [allEmployees, employeeSearch]);
 
-  // Daily rate for selected employee
+  // Daily rate for selected employee (resolved via SalaryStructure cache & employee record)
   const dailyRate = useMemo(() => {
     if (!selectedEmployee) return 0;
-    return calculateEmployeeDailyRate(selectedEmployee);
-  }, [selectedEmployee]);
+    return calculateEmployeeDailyRate(selectedEmployee, salaryMap);
+  }, [selectedEmployee, salaryMap]);
 
   // Auto-calculated LOP days
   const calculatedDays = useMemo(() => {
@@ -95,7 +122,7 @@ export const MarkLopForm = ({ currentUser, onTriggerToast, onSuccess, onCancel }
   };
 
   // Handle Submit
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError(null);
 
@@ -114,8 +141,8 @@ export const MarkLopForm = ({ currentUser, onTriggerToast, onSuccess, onCancel }
       return;
     }
 
-    if (effectiveDays <= 0) {
-      setError("Calculated LOP Days must be greater than zero. If the selected dates fall on weekends/holidays, adjust the dates or policy.");
+    if (!Number.isFinite(effectiveDays) || effectiveDays <= 0) {
+      setError("Calculated LOP Days must be greater than zero. If the selected dates fall on weekends/holidays, adjust the dates or override days below.");
       return;
     }
 
@@ -146,18 +173,23 @@ export const MarkLopForm = ({ currentUser, onTriggerToast, onSuccess, onCancel }
       directApprove: canDirectApprove && directApprove
     };
 
-    const res = createLopRecord(payload, currentUser);
-    setIsSubmitting(false);
+    try {
+      const res = await createLopRecord(payload, currentUser);
+      setIsSubmitting(false);
 
-    if (res.ok) {
-      onTriggerToast?.(
-        res.record.status === "Approved" 
-          ? `LOP Created and Approved for ${payload.employeeName}` 
-          : `LOP Marked for ${payload.employeeName} (Pending Approval)`
-      );
-      onSuccess?.(res.record);
-    } else {
-      setError(res.error || "Failed to create LOP record.");
+      if (res.ok) {
+        onTriggerToast?.(
+          res.record.status === "Approved"
+            ? `LOP Created and Approved for ${payload.employeeName}`
+            : `LOP Marked for ${payload.employeeName} (Pending Approval)`
+        );
+        onSuccess?.(res.record);
+      } else {
+        setError(res.error || "Failed to create LOP record.");
+      }
+    } catch (err) {
+      setIsSubmitting(false);
+      setError(err?.data?.message || err?.message || "Failed to create LOP record.");
     }
   };
 
@@ -235,7 +267,7 @@ export const MarkLopForm = ({ currentUser, onTriggerToast, onSuccess, onCancel }
                     filteredEmployees.map(emp => {
                       const empId = emp.id || emp.employeeId;
                       const empName = emp.name || `${emp.firstName || ''} ${emp.lastName || ''}`.trim();
-                      const rate = calculateEmployeeDailyRate(emp);
+                      const rate = calculateEmployeeDailyRate(emp, salaryMap);
 
                       return (
                         <button
@@ -281,7 +313,7 @@ export const MarkLopForm = ({ currentUser, onTriggerToast, onSuccess, onCancel }
                 </div>
               </div>
               <div className="text-right">
-                <span className="text-xs text-muted block">Daily Salary Rate (Basic / 30):</span>
+                <span className="text-xs text-muted block">Daily Salary Rate (Gross / 30):</span>
                 <span className="text-sm font-num font-extrabold text-good">
                   {formatCurrency(dailyRate)} / day
                 </span>
@@ -371,8 +403,18 @@ export const MarkLopForm = ({ currentUser, onTriggerToast, onSuccess, onCancel }
             </div>
             <div>
               <div className="text-xs text-muted">Calculated Working LOP Days:</div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2 mt-0.5">
                 <span className="text-xl font-num font-extrabold text-ink">{effectiveDays} Days</span>
+                <input
+                  type="number"
+                  min="0.5"
+                  step="0.5"
+                  value={manualDaysOverride}
+                  onChange={(e) => setManualDaysOverride(e.target.value)}
+                  placeholder="Override days"
+                  aria-label="Override LOP days"
+                  className="w-28 px-2 py-1 rounded-lg bg-surface border border-line text-xs text-ink focus:outline-none focus:border-accent"
+                />
                 {manualDaysOverride !== "" && (
                   <button
                     type="button"

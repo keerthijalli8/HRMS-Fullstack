@@ -16,17 +16,14 @@ import {
   X,
   CheckSquare,
   FileText,
-  Receipt,
   CalendarClock,
   LogOut,
   BadgeIndianRupee,
   ShieldCheck,
   Bell,
-  UserCog,
   ClipboardCheck,
-  ClipboardList,
   LifeBuoy,
-  Video,
+  User,
 } from 'lucide-react';
 import { usePermissions } from '../../../auth/AuthContext.jsx';
 import { BrandLogo } from '../../../components/BrandLogo.jsx';
@@ -53,20 +50,6 @@ const SIDEBAR_MODULES = [
     icon: CheckSquare,
     route: 'my-tasks',
     permission: 'Dashboard',
-    section: 'WORKSPACE',
-  },
-  {
-    id: 'my-space',
-    label: 'My Space',
-    icon: UserCog,
-    route: 'my-space',
-    section: 'WORKSPACE',
-  },
-  {
-    id: 'meetings',
-    label: 'Meetings',
-    icon: Video,
-    route: 'meetings',
     section: 'WORKSPACE',
   },
   {
@@ -110,14 +93,6 @@ const SIDEBAR_MODULES = [
     section: 'TIME & LEAVE',
   },
   {
-    id: 'timesheets',
-    label: 'Timesheets',
-    icon: ClipboardList,
-    route: 'timesheets',
-    permission: 'Attendance',
-    section: 'TIME & LEAVE',
-  },
-  {
     id: 'leave-requests',
     label: 'Leave Requests',
     icon: CalendarDays,
@@ -137,7 +112,7 @@ const SIDEBAR_MODULES = [
     id: 'holidays',
     label: 'Holiday Calendar',
     icon: CalendarDays,
-    route: '/hr/leave?tab=holidays',
+    route: 'holidays',
     permission: 'Leaves',
     section: 'TIME & LEAVE',
   },
@@ -201,14 +176,6 @@ const SIDEBAR_MODULES = [
     section: 'COMPENSATION & INSIGHTS',
   },
   {
-    id: 'reimbursements',
-    label: 'Reimbursements',
-    icon: Receipt,
-    route: '/hr/payroll?tab=reimbursements',
-    permission: 'Payroll',
-    section: 'COMPENSATION & INSIGHTS',
-  },
-  {
     id: 'reports-hub',
     label: 'Reports & Exports',
     icon: BarChart3,
@@ -257,6 +224,13 @@ const SIDEBAR_MODULES = [
     icon: LifeBuoy,
     route: 'support',
     permission: 'Employees',
+    section: 'COMMUNICATION & ADMIN',
+  },
+  {
+    id: 'my-profile',
+    label: 'My Profile',
+    icon: User,
+    route: 'my-profile',
     section: 'COMMUNICATION & ADMIN',
   },
 ];
@@ -330,9 +304,6 @@ export const Sidebar = ({ currentRoute, setCurrentRoute, currentUser, onNavigate
       const [pathPart, queryPart] = routeKey.split('?');
       return location.pathname === pathPart && location.search.includes(queryPart);
     }
-    if (routeKey === 'leave' && location.pathname.startsWith('/hr/leave') && location.search.includes('tab=holidays')) {
-      return false;
-    }
     if (routeKey === 'dashboard') {
       return currentRoute === 'dashboard' || currentRoute === 'overview';
     }
@@ -373,9 +344,9 @@ export const Sidebar = ({ currentRoute, setCurrentRoute, currentUser, onNavigate
       {groupedSections.map((section, idx) => (
         <div key={section.title} className="flex flex-col gap-1">
           {idx > 0 && !isMobileDrawer && (
-            <div className="hidden md:block lg:hidden border-t border-slate-200/60 mx-2 my-1" />
+            <div className="hidden md:block lg:hidden border-t border-line/50 mx-2 my-1" />
           )}
-          <div className={`px-2.5 pb-1 text-[10px] font-semibold tracking-wider uppercase text-slate-400 select-none ${isMobileDrawer ? 'block' : 'hidden lg:block'}`}>
+          <div className={`px-3 pb-1 text-[10px] font-semibold tracking-wider uppercase text-muted/80 select-none ${isMobileDrawer ? 'block' : 'hidden lg:block'}`}>
             {section.title}
           </div>
 
@@ -392,14 +363,14 @@ export const Sidebar = ({ currentRoute, setCurrentRoute, currentUser, onNavigate
                 end={mod.route === 'dashboard'}
                 onClick={() => onClose?.()}
                 title={mod.label}
-                className={`flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium transition-colors ${
+                className={`flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl text-[13px] transition-colors ${
                   active
-                    ? 'bg-[#f0fdfa] text-[#0f766e] font-semibold'
-                    : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
+                    ? 'hr-tint-accent font-semibold'
+                    : 'text-muted font-medium hover:bg-surface2 hover:text-ink'
                 }`}
               >
                 <span className="flex items-center gap-2.5 min-w-0">
-                  <IconComp className={`w-4 h-4 shrink-0 ${active ? 'text-[#0f766e]' : 'text-slate-400'}`} />
+                  <IconComp className={`w-4 h-4 shrink-0 ${active ? 'text-accent' : 'text-muted'}`} />
                   <span className={`truncate ${isMobileDrawer ? 'inline' : 'md:hidden lg:inline'}`}>
                     {mod.label}
                   </span>
@@ -411,8 +382,8 @@ export const Sidebar = ({ currentRoute, setCurrentRoute, currentUser, onNavigate
                       isMobileDrawer ? 'inline-flex' : 'md:hidden lg:inline-flex'
                     } ${
                       active
-                        ? 'bg-[#ccfbf1] text-[#0f766e]'
-                        : 'bg-slate-100 text-slate-600'
+                        ? 'bg-accent/20 text-accent'
+                        : 'bg-surface2 text-muted'
                     }`}
                   >
                     {badgeValue}
@@ -428,11 +399,10 @@ export const Sidebar = ({ currentRoute, setCurrentRoute, currentUser, onNavigate
 
   return (
     <>
-      {/* Desktop (>=1024px) & Tablet (768-1023px) White Enterprise Sidebar */}
+      {/* Desktop (>=1024px) & Tablet (768-1023px) Theme-Aware Sidebar */}
       <aside
         aria-label="HR Navigation Sidebar"
-        style={{ backgroundColor: 'var(--sidebar-bg, #ffffff)', borderColor: 'rgba(226, 232, 240, 0.55)' }}
-        className="hr-sidebar-clean hidden md:flex md:w-[72px] lg:w-[var(--rail,258px)] shrink-0 md:sticky md:top-0 md:h-[100dvh] flex-col border-r z-20 overflow-hidden select-none text-slate-900"
+        className="hr-sidebar-clean hidden md:flex md:w-[72px] lg:w-[var(--rail,258px)] shrink-0 md:sticky md:top-0 md:h-[100dvh] flex-col z-20 overflow-hidden select-none text-ink"
       >
         <div
           onClick={() => handleSelectRoute('dashboard')}
@@ -466,8 +436,7 @@ export const Sidebar = ({ currentRoute, setCurrentRoute, currentUser, onNavigate
             role="dialog"
             aria-modal="true"
             aria-label="Mobile Navigation"
-            style={{ backgroundColor: 'var(--sidebar-bg, #ffffff)', borderColor: 'var(--border-color, #e2e8f0)' }}
-            className="hr-sidebar-clean relative z-10 w-[82%] max-w-[310px] h-[100dvh] flex flex-col justify-between border-r shadow-2xl overflow-hidden text-slate-900"
+            className="hr-sidebar-clean relative z-10 w-[82%] max-w-[310px] h-[100dvh] flex flex-col justify-between shadow-2xl overflow-hidden text-ink"
           >
             <div className="h-16 flex items-center justify-between shrink-0 px-4">
               <div
@@ -481,7 +450,7 @@ export const Sidebar = ({ currentRoute, setCurrentRoute, currentUser, onNavigate
                 ref={closeBtnRef}
                 type="button"
                 onClick={() => onClose?.()}
-                className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 transition flex items-center justify-center cursor-pointer shrink-0"
+                className="w-9 h-9 rounded-xl bg-surface2 text-ink hover:text-accent transition flex items-center justify-center cursor-pointer shrink-0"
                 aria-label="Close navigation menu"
               >
                 <X className="w-4 h-4" />
@@ -490,7 +459,7 @@ export const Sidebar = ({ currentRoute, setCurrentRoute, currentUser, onNavigate
 
             {renderNavList(true)}
 
-            <div style={{ borderColor: '#e2e8f0' }} className="sm:hidden px-3 py-3 border-t shrink-0 bg-[#f8fafc]">
+            <div className="sm:hidden px-3 py-3 border-t border-line/50 shrink-0 bg-surface2/60">
               <DashboardSwitcher />
             </div>
           </aside>

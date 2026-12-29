@@ -1,22 +1,27 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Icon } from '../Icon.jsx';
 import { PrimaryButton, SecondaryButton } from '../Buttons.jsx';
 import { formatCurrency } from '../../utils/format.js';
-import { getLopRecords, approveLopRecord, rejectLopRecord } from '../../services/lopService.js';
+import { getLopRecords, approveLopRecord, rejectLopRecord, subscribeLop } from '../../services/lopService.js';
 import { RejectModal } from './RejectModal.jsx';
 import { LopDetailModal } from './LopDetailModal.jsx';
 
 export const PendingApprovalsList = ({ currentUser, onTriggerToast }) => {
   const [selectedRecordForReject, setSelectedRecordForReject] = useState(null);
   const [selectedRecordForDetail, setSelectedRecordForDetail] = useState(null);
+  const [lopRev, setLopRev] = useState(0);
+
+  useEffect(() => {
+    return subscribeLop(() => setLopRev((n) => n + 1));
+  }, []);
 
   // Load pending records
   const pendingRecords = useMemo(() => {
     return getLopRecords({ status: "Pending Approval" });
-  }, []);
+  }, [lopRev]);
 
-  const handleApprove = (record) => {
-    const res = approveLopRecord(record.id, currentUser);
+  const handleApprove = async (record) => {
+    const res = await approveLopRecord(record.id, currentUser);
     if (res.ok) {
       onTriggerToast?.(`Approved LOP request ${record.id} for ${record.employeeName}`);
     } else {
@@ -24,9 +29,9 @@ export const PendingApprovalsList = ({ currentUser, onTriggerToast }) => {
     }
   };
 
-  const handleConfirmReject = (rejectionReason) => {
+  const handleConfirmReject = async (rejectionReason) => {
     if (!selectedRecordForReject) return;
-    const res = rejectLopRecord(selectedRecordForReject.id, rejectionReason, currentUser);
+    const res = await rejectLopRecord(selectedRecordForReject.id, rejectionReason, currentUser);
     if (res.ok) {
       onTriggerToast?.(`Rejected LOP request ${selectedRecordForReject.id}`);
       setSelectedRecordForReject(null);
@@ -80,11 +85,17 @@ export const PendingApprovalsList = ({ currentUser, onTriggerToast }) => {
             >
               {/* Employee and Request Info */}
               <div className="flex items-start gap-3.5 flex-1 min-w-0">
-                <img
-                  src={r.avatar || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150"}
-                  alt={r.employeeName}
-                  className="w-11 h-11 rounded-full border border-line object-cover shrink-0 mt-0.5"
-                />
+                {r.avatar ? (
+                  <img
+                    src={r.avatar}
+                    alt={r.employeeName}
+                    className="w-11 h-11 rounded-full border border-line object-cover shrink-0 mt-0.5"
+                  />
+                ) : (
+                  <div className="w-11 h-11 rounded-full hr-tint-accent text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
+                    {String(r.employeeName || "E").trim().split(/\s+/).slice(0, 2).map((p) => p[0]).join("").toUpperCase()}
+                  </div>
+                )}
                 <div className="flex flex-col gap-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-bold text-ink text-sm hover:underline cursor-pointer" onClick={() => setSelectedRecordForDetail(r)}>

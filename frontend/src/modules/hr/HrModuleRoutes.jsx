@@ -34,6 +34,7 @@ import { TeamsView } from './pages/TeamsView.jsx';
 import { AttendanceView } from './pages/AttendanceView.jsx';
 import { ShiftsRosterView } from './pages/ShiftsRosterView.jsx';
 import { LeaveView } from './pages/LeaveView.jsx';
+import CompanyHolidayCalendar from '../../components/CompanyHolidayCalendar.jsx';
 import { LopView } from './pages/LopView.jsx';
 import { BenefitsView } from './pages/BenefitsView.jsx';
 import { OnboardingView } from './pages/OnboardingView.jsx';
@@ -45,11 +46,9 @@ import { NotificationsView } from './pages/NotificationsView.jsx';
 import { SettingsView } from './pages/SettingsView.jsx';
 import { AuditLogsView } from './pages/AuditLogsView.jsx';
 import Announcements from '../../shared/Announcements.jsx';
-import Meetings from '../../shared/Meetings.jsx';
-import Payroll from '../../shared/payroll/Payroll.jsx';
-import MySpace from '../../shared/MySpace.jsx';
+import { PayrollView } from './pages/PayrollView.jsx';
+import { MyProfileView } from './pages/MyProfileView.jsx';
 import SupportTickets from '../../shared/SupportTickets.jsx';
-import TimesheetReview from '../../shared/TimesheetReview.jsx';
 import { EmployeeManagement } from './components/EmployeeManagement.jsx';
 import { Recruitment } from './components/Recruitment.jsx';
 import { Offboarding } from './components/Offboarding.jsx';
@@ -83,6 +82,7 @@ function HrShell() {
   const currentRoute = getHrRouteKey(location.pathname);
 
   const [taskStatusFilter, setTaskStatusFilter] = useState("All");
+  const [salaryUnlocked, setSalaryUnlocked] = useState(false);
   const [toast, setToast] = useState(null);
   const [selectedCalDay, setSelectedCalDay] = useState(() => new Date().getDate());
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -351,7 +351,14 @@ function HrShell() {
                   </ModuleAccessGuard>
                 }
               />
-              <Route path="holidays" element={<Navigate to="/hr/leave?tab=holidays" replace />} />
+              <Route
+                path="holidays"
+                element={
+                  <ModuleAccessGuard module="Leaves" fallbackPath="/hr/dashboard">
+                    <CompanyHolidayCalendar />
+                  </ModuleAccessGuard>
+                }
+              />
 
               <Route
                 path="lop"
@@ -370,10 +377,16 @@ function HrShell() {
                 path="payroll"
                 element={
                   <ModuleAccessGuard module="Payroll" fallbackPath="/hr/dashboard">
-                    <Payroll />
+                    <PayrollView
+                      currentUser={currentUser}
+                      salaryUnlocked={salaryUnlocked}
+                      setSalaryUnlocked={setSalaryUnlocked}
+                      onTriggerToast={triggerToast}
+                    />
                   </ModuleAccessGuard>
                 }
               />
+              <Route path="payroll-view" element={<Navigate to="/hr/payroll" replace />} />
               <Route path="payroll/bonus" element={<Navigate to="/hr/benefits-allowances?tab=bonus" replace />} />
 
               <Route
@@ -391,8 +404,7 @@ function HrShell() {
               />
               <Route path="benefits" element={<Navigate to="/hr/benefits-allowances" replace />} />
               <Route path="bonus" element={<Navigate to="/hr/benefits-allowances?tab=bonus" replace />} />
-              <Route path="salary-structures" element={<Navigate to="/hr/payroll?tab=structures" replace />} />
-              <Route path="reimbursements" element={<Navigate to="/hr/payroll?tab=reimbursements" replace />} />
+              <Route path="salary-structures" element={<Navigate to="/hr/payroll" replace />} />
 
               <Route path="onboarding" element={<ModuleAccessGuard module="Employees" fallbackPath="/hr/dashboard"><OnboardingView onTriggerToast={triggerToast} /></ModuleAccessGuard>} />
 
@@ -467,17 +479,11 @@ function HrShell() {
               />
               <Route path="audit" element={<Navigate to="/hr/audit-logs" replace />} />
 
-              <Route path="my-space" element={<MySpace />} />
-              <Route path="my-profile" element={<Navigate to="/hr/my-space?view=profile" replace />} />
-              <Route path="account-settings" element={<Navigate to="/hr/my-space?view=security" replace />} />
-              <Route path="meetings" element={<Meetings canSchedule />} />
+              <Route path="my-profile" element={<MyProfileView onTriggerToast={triggerToast} />} />
+              <Route path="account-settings" element={<Navigate to="/hr/hr-settings" replace />} />
               <Route
                 path="support"
                 element={<ModuleAccessGuard module="Employees" fallbackPath="/hr/dashboard"><SupportTickets canManage /></ModuleAccessGuard>}
-              />
-              <Route
-                path="timesheets"
-                element={<ModuleAccessGuard module="Attendance" fallbackPath="/hr/dashboard"><TimesheetReview currentUserId={currentUser?.employeeId} /></ModuleAccessGuard>}
               />
 
               <Route path="*" element={<HrNotFound onBack={() => navigateTo("dashboard")} />} />

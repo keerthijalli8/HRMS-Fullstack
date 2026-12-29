@@ -6,9 +6,14 @@ import { LopRecordsTable } from '../components/lop/LopRecordsTable.jsx';
 import { PendingApprovalsList } from '../components/lop/PendingApprovalsList.jsx';
 import { LopHistoryTable } from '../components/lop/LopHistoryTable.jsx';
 import { LopReports } from '../components/lop/LopReports.jsx';
-import { getPendingLopCount, subscribeLop, syncLopFromApi } from '../services/lopService.js';
+import {
+  getPendingLopCount,
+  getLastLopSyncError,
+  subscribeLop,
+  syncLopFromApi,
+  syncSalaryStructuresForLop,
+} from '../services/lopService.js';
 import { syncEmployeesFromApi } from '../services/employeeStore.js';
-import { currentPayMonth } from '../../../shared/payMonths.js';
 
 export const LopView = ({ currentUser, onTriggerToast, setCurrentRoute }) => {
   // Read initial tab from URL query params or default to 'overview'
@@ -23,16 +28,20 @@ export const LopView = ({ currentUser, onTriggerToast, setCurrentRoute }) => {
     return "overview";
   });
 
-  const [selectedMonth, setSelectedMonth] = useState(currentPayMonth);
+  const [selectedMonth, setSelectedMonth] = useState("All");
   const [pendingCount, setPendingCount] = useState(() => getPendingLopCount());
+  const [syncWarning, setSyncWarning] = useState(() => getLastLopSyncError());
 
   // Listen to LOP updates in real time and hydrate from PostgreSQL
   useEffect(() => {
     const unsub = subscribeLop(() => {
       setPendingCount(getPendingLopCount());
+      setSyncWarning(getLastLopSyncError());
     });
-    syncLopFromApi().catch(() => {});
-    syncEmployeesFromApi().catch(() => {});
+    Promise.all([
+      syncEmployeesFromApi().catch(() => {}),
+      syncSalaryStructuresForLop().catch(() => {}),
+    ]).then(() => syncLopFromApi().catch(() => {}));
     return () => unsub();
   }, []);
 
@@ -59,26 +68,40 @@ export const LopView = ({ currentUser, onTriggerToast, setCurrentRoute }) => {
     <div className="hr-lop-v3">
       <style>{`
         .hr-lop-v3 {
-          --lop-surface: #ffffff;
-          --lop-surface-alt: #f8fafc;
-          --lop-input: #ffffff;
-          --lop-border: #e2e8f0;
-          --lop-text: #0f172a;
-          --lop-muted: #64748b;
-          --lop-accent: #0d9488;
-          --lop-warning: #d97706;
-          --lop-danger: #dc2626;
+          --lop-surface: var(--card-bg, #ffffff);
+          --lop-surface-alt: var(--surface2, #f1f5f9);
+          --lop-input: var(--input-bg, #ffffff);
+          --lop-border: color-mix(in srgb, var(--line, #e2e8f0) 65%, transparent);
+          --lop-text: var(--ink, #0f172a);
+          --lop-muted: var(--muted, #64748b);
+          --lop-accent: var(--accent, #0f766e);
+          --lop-warning: var(--warn, #d97706);
+          --lop-danger: var(--bad, #dc2626);
+          --lop-good: var(--good, #059669);
 
           display: flex;
           flex-direction: column;
-          gap: 12px;
+          gap: 14px;
           width: 100%;
           min-width: 0;
-          font-family: var(--font-primary);
+          font-family: var(--font-primary, 'Inter', sans-serif);
           color: var(--lop-text);
-          font-size: 12px;
+          font-size: 13px;
           line-height: 1.5;
-          color-scheme: light;
+        }
+
+        :is(:root[data-theme="dark"], html.dark, [data-theme="dark"]) .hr-lop-v3 {
+          color-scheme: dark;
+          --lop-surface: var(--card-bg, #1e293b);
+          --lop-surface-alt: var(--surface2, #162032);
+          --lop-input: var(--input-bg, #0f172a);
+          --lop-border: rgba(51, 65, 85, 0.45);
+          --lop-text: var(--ink, #f8fafc);
+          --lop-muted: var(--muted, #cbd5e1);
+          --lop-accent: var(--accent, #14b8a6);
+          --lop-warning: var(--warn, #fbbf24);
+          --lop-danger: var(--bad, #f87171);
+          --lop-good: var(--good, #34d399);
         }
 
         .hr-lop-v3 *,
@@ -93,33 +116,33 @@ export const LopView = ({ currentUser, onTriggerToast, setCurrentRoute }) => {
           justify-content: space-between;
           flex-wrap: wrap;
           gap: 10px;
-          min-height: 52px;
-          padding: 10px 14px;
-          border: 1px solid var(--lop-border);
-          border-radius: 12px;
+          min-height: 54px;
+          padding: 12px 16px;
+          border: var(--card-border);
+          border-radius: 14px;
           background: var(--lop-surface);
-          box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+          box-shadow: var(--card-shadow);
         }
 
         .hr-lop-v3 .lop-header-left {
           display: flex;
           align-items: center;
-          gap: 9px;
+          gap: 10px;
           min-width: 0;
         }
 
         .hr-lop-v3 .lop-policy {
           display: inline-flex;
           align-items: center;
-          gap: 7px;
-          font-size: 12px;
+          gap: 8px;
+          font-size: 13px;
           font-weight: 600;
           color: var(--lop-text);
         }
 
         .hr-lop-v3 .lop-policy-dot {
-          width: 7px;
-          height: 7px;
+          width: 8px;
+          height: 8px;
           border-radius: 50%;
           background: var(--lop-accent);
           flex-shrink: 0;
@@ -129,12 +152,13 @@ export const LopView = ({ currentUser, onTriggerToast, setCurrentRoute }) => {
           display: flex;
           align-items: center;
           gap: 7px;
-          padding: 5px 10px;
-          border: 1px solid var(--lop-border);
-          border-radius: 8px;
+          padding: 6px 12px;
+          border: 0;
+          border-radius: 10px;
           background: var(--lop-surface-alt);
           white-space: nowrap;
-          font-size: 11px;
+          font-size: 12px;
+          color: var(--lop-text);
         }
 
         .hr-lop-v3 .lop-navigation {
@@ -144,12 +168,12 @@ export const LopView = ({ currentUser, onTriggerToast, setCurrentRoute }) => {
           gap: 4px;
           width: 100%;
           min-width: 0;
-          padding: 4px;
+          padding: 5px;
           overflow-x: auto;
-          border: 1px solid var(--lop-border);
-          border-radius: 12px;
+          border: var(--card-border);
+          border-radius: 14px;
           background: var(--lop-surface);
-          box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+          box-shadow: var(--card-shadow);
           scrollbar-width: thin;
         }
 
@@ -159,17 +183,17 @@ export const LopView = ({ currentUser, onTriggerToast, setCurrentRoute }) => {
           justify-content: center;
           flex: 1 0 auto;
           gap: 7px;
-          min-height: 35px;
-          padding: 7px 12px;
-          border: 1px solid transparent;
-          border-radius: 8px;
+          min-height: 36px;
+          padding: 7px 14px;
+          border: 0;
+          border-radius: 10px;
           background: transparent;
           color: var(--lop-muted);
           font-size: 12px;
           font-weight: 600;
           white-space: nowrap;
           cursor: pointer;
-          transition: background .15s, color .15s;
+          transition: background-color 0.15s ease, color 0.15s ease;
         }
 
         .hr-lop-v3 .lop-tab:hover {
@@ -178,8 +202,7 @@ export const LopView = ({ currentUser, onTriggerToast, setCurrentRoute }) => {
         }
 
         .hr-lop-v3 .lop-tab[aria-pressed="true"] {
-          background: var(--lop-surface-alt);
-          border-color: var(--lop-accent);
+          background: color-mix(in srgb, var(--lop-accent) 13%, transparent);
           color: var(--lop-accent);
         }
 
@@ -187,14 +210,14 @@ export const LopView = ({ currentUser, onTriggerToast, setCurrentRoute }) => {
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          min-width: 19px;
-          height: 19px;
-          padding: 0 5px;
-          border-radius: 5px;
-          border: 1px solid rgba(217,119,6,.3);
-          background: rgba(217,119,6,.1);
+          min-width: 20px;
+          height: 20px;
+          padding: 0 6px;
+          border-radius: 9999px;
+          border: 0;
+          background: color-mix(in srgb, var(--lop-warning) 16%, transparent);
           color: var(--lop-warning);
-          font-size: 10px;
+          font-size: 11px;
           font-weight: 700;
         }
 
@@ -205,11 +228,12 @@ export const LopView = ({ currentUser, onTriggerToast, setCurrentRoute }) => {
 
         .hr-lop-v3 .glass-card {
           min-width: 0;
-          border: 1px solid var(--lop-border);
-          border-radius: 12px;
+          border: var(--card-border);
+          border-radius: 14px;
           background: var(--lop-surface) !important;
           background-image: none !important;
-          box-shadow: 0 1px 3px rgba(0,0,0,0.04) !important;
+          box-shadow: var(--card-shadow) !important;
+          color: var(--lop-text);
         }
 
         .hr-lop-v3 [class*="bg-gradient-"],
@@ -237,19 +261,20 @@ export const LopView = ({ currentUser, onTriggerToast, setCurrentRoute }) => {
         }
 
         .hr-lop-v3 h1 {
+          font-family: var(--font-display, var(--font-primary));
           font-size: 18px !important;
           font-weight: 700;
-          line-height: 1.4;
+          line-height: 1.3;
           color: var(--lop-text);
         }
 
         .hr-lop-v3 h2,
         .hr-lop-v3 h3,
         .hr-lop-v3 h4 {
-          font-family: inherit;
+          font-family: var(--font-display, var(--font-primary));
           font-size: 14px !important;
           font-weight: 600;
-          line-height: 1.4;
+          line-height: 1.35;
           color: var(--lop-text);
         }
 
@@ -261,11 +286,11 @@ export const LopView = ({ currentUser, onTriggerToast, setCurrentRoute }) => {
 
         .hr-lop-v3 button:not(.lop-tab) {
           max-width: 100%;
-          border-radius: 8px;
+          border-radius: 10px;
         }
 
         .hr-lop-v3 button:disabled {
-          opacity: .45;
+          opacity: 0.45;
           cursor: not-allowed;
         }
 
@@ -279,33 +304,42 @@ export const LopView = ({ currentUser, onTriggerToast, setCurrentRoute }) => {
 
         .hr-lop-v3 input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
         .hr-lop-v3 select {
-          height: 36px;
-          min-height: 36px;
+          height: 38px;
+          min-height: 38px;
           min-width: 0;
           font-family: inherit;
           font-size: 12px;
-          border-radius: 8px;
+          border-radius: 10px;
           color: var(--lop-text);
           background-color: var(--lop-input);
           border: 1px solid var(--lop-border);
         }
 
+        .hr-lop-v3 input::placeholder,
+        .hr-lop-v3 textarea::placeholder {
+          color: var(--lop-muted);
+          opacity: 0.72;
+        }
+
         .hr-lop-v3 textarea {
-          min-height: 80px;
+          min-height: 84px;
           font-family: inherit;
           font-size: 12px;
-          border-radius: 8px;
+          border-radius: 10px;
           background: var(--lop-input);
           color: var(--lop-text);
           border: 1px solid var(--lop-border);
           resize: vertical;
         }
 
-        .hr-lop-v3 select,
-        .hr-lop-v3 select option {
-          color-scheme: light !important;
-          background: #ffffff;
-          color: #0f172a;
+        .hr-lop-v3 select option,
+        .hr-lop-v3 select optgroup {
+          background-color: var(--lop-surface);
+          color: var(--lop-text);
+        }
+
+        :is(:root[data-theme="dark"], html.dark, [data-theme="dark"]) .hr-lop-v3 input[type="date"]::-webkit-calendar-picker-indicator {
+          filter: invert(0.85) opacity(0.78);
         }
 
         .hr-lop-v3 label {
@@ -316,7 +350,8 @@ export const LopView = ({ currentUser, onTriggerToast, setCurrentRoute }) => {
 
         .hr-lop-v3 table {
           width: 100%;
-          border-collapse: collapse;
+          border-collapse: separate;
+          border-spacing: 0;
           font-size: 12px;
         }
 
@@ -325,40 +360,39 @@ export const LopView = ({ currentUser, onTriggerToast, setCurrentRoute }) => {
         }
 
         .hr-lop-v3 table th {
-          padding: 10px 12px !important;
+          padding: 11px 14px !important;
           font-size: 11px !important;
           font-weight: 600;
           color: var(--lop-muted);
           white-space: nowrap;
-          text-transform: none;
-          letter-spacing: 0;
+          text-transform: uppercase;
+          letter-spacing: 0.04em;
           vertical-align: middle;
-        }
-
-        .hr-lop-v3 table td {
-          padding: 10px 12px;
-          vertical-align: middle;
-          color: var(--lop-text);
-        }
-
-        .hr-lop-v3 table tbody tr {
           border-bottom: 1px solid var(--lop-border);
         }
 
-        .hr-lop-v3 table tbody tr:last-child {
+        .hr-lop-v3 table td {
+          padding: 12px 14px;
+          vertical-align: middle;
+          color: var(--lop-text);
+          border-bottom: 1px solid color-mix(in srgb, var(--lop-border) 65%, transparent);
+        }
+
+        .hr-lop-v3 table tbody tr:last-child td {
           border-bottom: none;
         }
 
         .hr-lop-v3 table tbody tr:hover {
-          background-color: rgba(13,148,136,.035);
+          background-color: color-mix(in srgb, var(--lop-accent) 6%, transparent);
         }
 
         .hr-lop-v3 .fixed.inset-0 > .glass-card,
         .hr-lop-v3 .fixed.inset-0 > div[class*="rounded"] {
           background: var(--lop-surface) !important;
-          border: 1px solid var(--lop-border);
-          border-radius: 12px;
-          box-shadow: 0 20px 25px -5px rgba(0,0,0,0.1), 0 10px 10px -5px rgba(0,0,0,0.04) !important;
+          color: var(--lop-text) !important;
+          border: var(--card-border);
+          border-radius: 16px;
+          box-shadow: 0 24px 48px -12px rgba(2, 6, 23, 0.45) !important;
         }
 
         .hr-lop-v3 .lop-overview-panel .lop-toolbar,
@@ -370,10 +404,11 @@ export const LopView = ({ currentUser, onTriggerToast, setCurrentRoute }) => {
           justify-content: space-between;
           flex-wrap: wrap;
           gap: 10px;
-          padding: 12px;
+          padding: 14px 16px;
           background: var(--lop-surface);
-          border: 1px solid var(--lop-border);
-          border-radius: 12px;
+          border: var(--card-border);
+          box-shadow: var(--card-shadow);
+          border-radius: 14px;
         }
       `}</style>
 
@@ -425,6 +460,26 @@ export const LopView = ({ currentUser, onTriggerToast, setCurrentRoute }) => {
           );
         })}
       </nav>
+
+      {/* Soft sync warning if API returned 401/403/404 without blanking cached data */}
+      {syncWarning && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-warn/10 border border-warn/30 text-xs text-ink"
+        >
+          <span className="flex items-center gap-2">
+            <Icon name="alert-triangle" className="w-4 h-4 text-warn shrink-0" />
+            {syncWarning}
+          </span>
+          <button
+            type="button"
+            onClick={() => syncLopFromApi().catch(() => {})}
+            className="text-accent font-semibold hover:underline cursor-pointer shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* Tab Content Panels */}
       <div className="lop-content">

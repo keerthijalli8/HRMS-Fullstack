@@ -331,11 +331,10 @@ export function resolveNotificationRoute(notification, rawRole) {
   if (role === 'HR') {
     if (isHoliday) return '/hr/holidays';
     if (isAnnouncement) return '/hr/announcements';
-    if (isMeeting) return '/hr/meetings';
-    if (isTimesheet) return '/hr/timesheets';
+    if (isTimesheet) return '/hr/attendance';
     if (isShift) return '/hr/shifts-roster';
     if (isTicket) return '/hr/support';
-    if (isLeave) return isOwn ? '/hr/my-space?view=leave' : '/hr/leave';
+    if (isLeave) return '/hr/leave';
     if (isRestriction || cat === 'employee') return '/hr/employees';
     if (isAttendance) return '/hr/attendance';
     if (isPayroll) return '/hr/payroll';

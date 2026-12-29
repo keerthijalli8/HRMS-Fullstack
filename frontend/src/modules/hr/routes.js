@@ -21,9 +21,11 @@ export const HR_ROUTE_PATHS = {
   shifts: '/hr/shifts-roster',
   roster: '/hr/shifts-roster',
   leave: '/hr/leave',
-  holidays: '/hr/leave?tab=holidays',
+  holidays: '/hr/holidays',
   lop: '/hr/lop',
   payroll: '/hr/payroll',
+  'payroll-view': '/hr/payroll',
+  'salary-structures': '/hr/payroll',
   'benefits-allowances': '/hr/benefits-allowances',
   benefits: '/hr/benefits-allowances',
   bonus: '/hr/benefits-allowances?tab=bonus',
@@ -40,14 +42,11 @@ export const HR_ROUTE_PATHS = {
   settings: '/hr/hr-settings',
   hrsettings: '/hr/hr-settings',
   approvals: '/hr/approvals',
-  'my-profile': '/hr/my-space?view=profile',
-  'account-settings': '/hr/my-space?view=security',
-  'my-space': '/hr/my-space',
-  'my-payslips': '/hr/my-space?view=payslips',
-  meetings: '/hr/meetings',
+  'my-profile': '/hr/my-profile',
+  'account-settings': '/hr/hr-settings',
+  'my-payslips': '/hr/payroll',
   support: '/hr/support',
   tickets: '/hr/support',
-  timesheets: '/hr/timesheets',
 };
 
 export const HR_ROUTE_LABELS = {
@@ -59,9 +58,10 @@ export const HR_ROUTE_LABELS = {
   teams: 'Teams',
   attendance: 'Attendance',
   'shifts-roster': 'Shifts & Roster',
-  leave: 'Leave Management',
+  leave: 'Leave Requests',
+  holidays: 'Holiday Calendar',
   lop: 'LOP Management',
-  payroll: 'Payroll',
+  payroll: 'Payroll & Payslips',
   'benefits-allowances': 'Benefits & Allowances',
   onboarding: 'Onboarding',
   performance: 'Performance',
@@ -72,10 +72,8 @@ export const HR_ROUTE_LABELS = {
   notifications: 'Notifications',
   'hr-settings': 'HR Settings',
   approvals: 'Approvals',
-  'my-space': 'My Space',
-  meetings: 'Meetings',
+  'my-profile': 'My Profile',
   support: 'Help Tickets',
-  timesheets: 'Timesheets',
 };
 
 export function resolveHrPath(target) {
@@ -118,7 +116,7 @@ export function getHrRouteKey(pathname) {
   if (rel === 'hiring') return 'recruitment';
   if (rel === 'exit') return 'offboarding';
   if (rel === 'shifts' || rel === 'roster') return 'shifts-roster';
-  if (rel === 'holidays') return 'leave';
+  if (rel === 'payroll-view' || rel === 'salary-structures') return 'payroll';
   if (rel === 'benefits' || rel === 'bonus' || rel === 'payroll/bonus') return 'benefits-allowances';
   if (rel === 'audit') return 'audit-logs';
   if (rel === 'settings' || rel === 'hrsettings') return 'hr-settings';

@@ -1,22 +1,36 @@
-import React from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import { Icon } from '../Icon.jsx';
 import { PrimaryButton, SecondaryButton } from '../Buttons.jsx';
 import { Select } from '../Select.jsx';
 import { formatCurrency } from '../../utils/format.js';
-import { getLopSummary, getMonthlyLopStats, getDepartmentLopSummary, exportLopToCSV, loadLopRecords } from '../../services/lopService.js';
+import {
+  getLopSummary,
+  getMonthlyLopStats,
+  getDepartmentLopSummary,
+  exportLopToCSV,
+  loadLopRecords,
+  subscribeLop,
+} from '../../services/lopService.js';
 import { currentPayMonth, payMonths } from '../../../../shared/payMonths.js';
 
-export const LopOverview = ({ 
-  currentUser, 
-  onNavigateTab, 
-  onTriggerToast, 
-  selectedMonth = currentPayMonth(),
+export const LopOverview = ({
+  currentUser,
+  onNavigateTab,
+  onTriggerToast,
+  selectedMonth = "All",
   onChangeMonth
 }) => {
-  const summary = getLopSummary(selectedMonth);
-  const monthlyStats = getMonthlyLopStats();
-  const departmentSummary = getDepartmentLopSummary(selectedMonth);
-  const recentRecords = loadLopRecords().slice(0, 4);
+  const [lopRev, setLopRev] = useState(0);
+
+  useEffect(() => {
+    return subscribeLop(() => setLopRev((n) => n + 1));
+  }, []);
+
+  const summary = useMemo(() => getLopSummary(selectedMonth), [selectedMonth, lopRev]);
+  const monthlyStats = useMemo(() => getMonthlyLopStats(), [lopRev]);
+  const departmentSummary = useMemo(() => getDepartmentLopSummary(selectedMonth), [selectedMonth, lopRev]);
+  const allRecords = useMemo(() => loadLopRecords(), [lopRev]);
+  const recentRecords = allRecords.slice(0, 4);
 
   const handleExportAll = () => {
     const all = loadLopRecords();
@@ -181,11 +195,13 @@ export const LopOverview = ({
               {formatCurrency(summary.totalDeductions)}
             </div>
             <div className="text-[11px] text-muted">
-              Payroll impact ({selectedMonth})
+              Payroll impact ({selectedMonth === "All" ? "All Months" : selectedMonth})
             </div>
           </div>
           <div className="text-[11px] text-bad/80 font-medium pt-1 border-t border-line/30">
-            Reduces net payroll liability
+            {summary.pendingDeductions > 0
+              ? `+${formatCurrency(summary.pendingDeductions)} pending approval`
+              : "Reduces net payroll liability"}
           </div>
         </div>
       </div>
@@ -320,11 +336,17 @@ export const LopOverview = ({
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <img 
-                      src={item.avatar} 
-                      alt={item.employeeName} 
-                      className="w-8 h-8 rounded-full border border-line object-cover"
-                    />
+                    {item.avatar ? (
+                      <img
+                        src={item.avatar}
+                        alt={item.employeeName}
+                        className="w-8 h-8 rounded-full border border-line object-cover shrink-0"
+                      />
+                    ) : (
+                      <div className="w-8 h-8 rounded-full hr-tint-accent text-[11px] font-bold flex items-center justify-center shrink-0">
+                        {String(item.employeeName || "E").trim().split(/\s+/).slice(0, 2).map((p) => p[0]).join("").toUpperCase()}
+                      </div>
+                    )}
                     <div>
                       <div className="text-xs font-bold text-ink line-clamp-1">{item.employeeName}</div>
                       <div className="text-[11px] text-accent font-data">{item.employeeId}</div>
@@ -332,7 +354,7 @@ export const LopOverview = ({
                   </div>
                   <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
                     isApproved ? "bg-good/15 text-good border-good/30" :
-                    isPending ? "bg-amber-500/10 text-amber-300 border-amber-500/30" :
+                    isPending ? "hr-tint-warn border-transparent" :
                     "bg-bad/15 text-bad border-bad/30"
                   }`}>
                     {item.status}

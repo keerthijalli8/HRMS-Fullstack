@@ -38,7 +38,7 @@ export const KPITile = ({ metric, label, icon, trend, unit, isWarn = false, hide
     >
       <div className="flex items-center justify-between gap-2 text-muted">
         <span className="text-xs font-medium tracking-wide leading-tight">{label}</span>
-        <span className="w-8 h-8 rounded-xl bg-accent/10 text-accent flex items-center justify-center shrink-0">
+        <span className="w-9 h-9 rounded-xl hr-tint-accent flex items-center justify-center shrink-0">
           <Icon name={icon} className="w-4 h-4" />
         </span>
       </div>

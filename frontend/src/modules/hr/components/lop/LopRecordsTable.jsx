@@ -1,9 +1,16 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Icon } from '../Icon.jsx';
 import { SecondaryButton } from '../Buttons.jsx';
 import { Select } from '../Select.jsx';
 import { formatCurrency } from '../../utils/format.js';
-import { getLopRecords, exportLopToCSV, cancelLopRecord } from '../../services/lopService.js';
+import {
+  getLopRecords,
+  loadLopRecords,
+  exportLopToCSV,
+  cancelLopRecord,
+  subscribeLop,
+} from '../../services/lopService.js';
+import { loadAllEmployees, subscribeTeamStore } from '../../services/teamService.js';
 import { LopDetailModal } from './LopDetailModal.jsx';
 import { payMonths } from '../../../../shared/payMonths.js';
 
@@ -13,10 +20,42 @@ export const LopRecordsTable = ({ currentUser, onTriggerToast }) => {
   const [status, setStatus] = useState("All");
   const [payrollMonth, setPayrollMonth] = useState("All");
   const [lopType, setLopType] = useState("All");
+  const [lopRev, setLopRev] = useState(0);
 
   const [selectedRecordForDetail, setSelectedRecordForDetail] = useState(null);
   const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 8;
+  const itemsPerPage = 10;
+
+  useEffect(() => {
+    const unsubLop = subscribeLop(() => setLopRev((n) => n + 1));
+    const unsubTeam = subscribeTeamStore(() => setLopRev((n) => n + 1));
+    return () => {
+      unsubLop();
+      unsubTeam();
+    };
+  }, []);
+
+  const departmentOptions = useMemo(() => {
+    const set = new Set([
+      "Engineering",
+      "Product",
+      "Design",
+      "Finance",
+      "Marketing",
+      "Human Resources",
+      "HR & Operations",
+      "Sales",
+      "Operations",
+    ]);
+    loadLopRecords().forEach((r) => {
+      if (r.department) set.add(r.department);
+    });
+    loadAllEmployees().forEach((e) => {
+      const d = e.department || e.dept;
+      if (d) set.add(d);
+    });
+    return Array.from(set).sort();
+  }, [lopRev]);
 
   // Query records
   const records = useMemo(() => {
@@ -27,7 +66,7 @@ export const LopRecordsTable = ({ currentUser, onTriggerToast }) => {
       payrollMonth,
       lopType
     });
-  }, [search, department, status, payrollMonth, lopType]);
+  }, [search, department, status, payrollMonth, lopType, lopRev]);
 
   // Pagination calculation
   const totalPages = Math.ceil(records.length / itemsPerPage) || 1;
@@ -49,11 +88,13 @@ export const LopRecordsTable = ({ currentUser, onTriggerToast }) => {
     onTriggerToast?.(`Exported ${records.length} LOP records to CSV`);
   };
 
-  const handleCancel = (record) => {
+  const handleCancel = async (record) => {
     if (confirm(`Are you sure you want to cancel LOP request ${record.id} for ${record.employeeName}?`)) {
-      const res = cancelLopRecord(record.id, currentUser);
+      const res = await cancelLopRecord(record.id, currentUser);
       if (res.ok) {
         onTriggerToast?.(`Cancelled LOP ${record.id}`);
+      } else {
+        onTriggerToast?.(res.error || `Failed to cancel LOP ${record.id}`);
       }
     }
   };
@@ -91,12 +132,9 @@ export const LopRecordsTable = ({ currentUser, onTriggerToast }) => {
             ariaLabel="Filter by department"
           >
             <option value="All">All Departments</option>
-            <option value="Engineering">Engineering</option>
-            <option value="Product">Product</option>
-            <option value="Design">Design</option>
-            <option value="Finance">Finance</option>
-            <option value="Marketing">Marketing</option>
-            <option value="Human Resources">Human Resources</option>
+            {departmentOptions.map((dept) => (
+              <option key={dept} value={dept}>{dept}</option>
+            ))}
           </Select>
 
           {/* Status Filter */}
@@ -164,7 +202,23 @@ export const LopRecordsTable = ({ currentUser, onTriggerToast }) => {
                 <tr>
                   <td colSpan={9} className="py-8 text-center text-muted">
                     <Icon name="alert-triangle" className="w-8 h-8 text-muted mx-auto mb-2 opacity-50" />
-                    No Loss of Pay records match the selected filters.
+                    <p>No Loss of Pay records match the selected filters.</p>
+                    {(search || department !== "All" || status !== "All" || payrollMonth !== "All" || lopType !== "All") && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearch("");
+                          setDepartment("All");
+                          setStatus("All");
+                          setPayrollMonth("All");
+                          setLopType("All");
+                          setCurrentPage(1);
+                        }}
+                        className="mt-2 text-xs font-semibold text-accent hover:underline cursor-pointer"
+                      >
+                        Clear filters
+                      </button>
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -225,7 +279,7 @@ export const LopRecordsTable = ({ currentUser, onTriggerToast }) => {
                       <td className="py-3 px-3.5 whitespace-nowrap">
                         <span className={`text-[10px] font-bold px-2 py-0.5 rounded border inline-block ${
                           isApproved ? "bg-good/15 text-good border-good/30" :
-                          isPending ? "bg-amber-500/10 text-amber-300 border-amber-500/30" :
+                          isPending ? "hr-tint-warn border-transparent" :
                           isRejected ? "bg-bad/15 text-bad border-bad/30" :
                           "bg-surface2 text-muted border-line"
                         }`}>

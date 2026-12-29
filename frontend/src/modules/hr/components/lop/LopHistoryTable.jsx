@@ -1,19 +1,24 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Icon } from '../Icon.jsx';
 import { SecondaryButton } from '../Buttons.jsx';
 import { Select } from '../Select.jsx';
 import { formatCurrency } from '../../utils/format.js';
-import { loadLopRecords, exportLopToCSV } from '../../services/lopService.js';
+import { loadLopRecords, exportLopToCSV, subscribeLop } from '../../services/lopService.js';
 import { LopDetailModal } from './LopDetailModal.jsx';
 
 export const LopHistoryTable = ({ onTriggerToast }) => {
   const [search, setSearch] = useState("");
   const [filterStatus, setFilterStatus] = useState("All");
   const [selectedRecord, setSelectedRecord] = useState(null);
+  const [lopRev, setLopRev] = useState(0);
+
+  useEffect(() => {
+    return subscribeLop(() => setLopRev((n) => n + 1));
+  }, []);
 
   const allRecords = useMemo(() => {
     return loadLopRecords();
-  }, []);
+  }, [lopRev]);
 
   const historyRecords = useMemo(() => {
     return allRecords.filter(r => {
@@ -131,11 +136,17 @@ export const LopHistoryTable = ({ onTriggerToast }) => {
 
                       <td className="py-3 px-3.5 whitespace-nowrap">
                         <div className="flex items-center gap-2">
-                          <img
-                            src={r.avatar || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150"}
-                            alt={r.employeeName}
-                            className="w-7 h-7 rounded-full border border-line object-cover"
-                          />
+                          {r.avatar ? (
+                            <img
+                              src={r.avatar}
+                              alt={r.employeeName}
+                              className="w-7 h-7 rounded-full border border-line object-cover shrink-0"
+                            />
+                          ) : (
+                            <div className="w-7 h-7 rounded-full hr-tint-accent text-[10px] font-bold flex items-center justify-center shrink-0">
+                              {String(r.employeeName || "E").trim().split(/\s+/).slice(0, 2).map((p) => p[0]).join("").toUpperCase()}
+                            </div>
+                          )}
                           <div>
                             <span className="font-bold text-ink block">{r.employeeName}</span>
                             <span className="text-[10px] text-muted">{r.employeeId} · {r.department}</span>
@@ -156,7 +167,7 @@ export const LopHistoryTable = ({ onTriggerToast }) => {
                       <td className="py-3 px-3.5 whitespace-nowrap">
                         <span className={`text-[10px] font-bold px-2 py-0.5 rounded border inline-block ${
                           isApproved ? "bg-good/15 text-good border-good/30" :
-                          isPending ? "bg-amber-500/10 text-amber-300 border-amber-500/30" :
+                          isPending ? "hr-tint-warn border-transparent" :
                           isRejected ? "bg-bad/15 text-bad border-bad/30" :
                           "bg-surface2 text-muted border-line"
                         }`}>

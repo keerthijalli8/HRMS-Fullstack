@@ -1,21 +1,26 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Icon } from '../Icon.jsx';
 import { SecondaryButton } from '../Buttons.jsx';
 import { Select } from '../Select.jsx';
 import { formatCurrency } from '../../utils/format.js';
-import { getDepartmentLopSummary, loadLopRecords } from '../../services/lopService.js';
-import { currentPayMonth, payMonths } from '../../../../shared/payMonths.js';
+import { getDepartmentLopSummary, loadLopRecords, subscribeLop } from '../../services/lopService.js';
+import { payMonths } from '../../../../shared/payMonths.js';
 
 export const LopReports = ({ onTriggerToast }) => {
-  const [selectedMonth, setSelectedMonth] = useState(currentPayMonth());
+  const [selectedMonth, setSelectedMonth] = useState("All");
+  const [lopRev, setLopRev] = useState(0);
+
+  useEffect(() => {
+    return subscribeLop(() => setLopRev((n) => n + 1));
+  }, []);
 
   const deptSummaries = useMemo(() => {
     return getDepartmentLopSummary(selectedMonth);
-  }, [selectedMonth]);
+  }, [selectedMonth, lopRev]);
 
   const allRecords = useMemo(() => {
     return loadLopRecords();
-  }, []);
+  }, [lopRev]);
 
   // Filter records by month
   const activeRecords = useMemo(() => {
@@ -226,11 +231,17 @@ export const LopReports = ({ onTriggerToast }) => {
                   <tr key={emp.employeeId} className="hover:bg-surface2/40 transition">
                     <td className="py-3 px-3">
                       <div className="flex items-center gap-2.5">
-                        <img
-                          src={emp.avatar || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150"}
-                          alt={emp.employeeName}
-                          className="w-7 h-7 rounded-full border border-line object-cover"
-                        />
+                        {emp.avatar ? (
+                          <img
+                            src={emp.avatar}
+                            alt={emp.employeeName}
+                            className="w-7 h-7 rounded-full border border-line object-cover shrink-0"
+                          />
+                        ) : (
+                          <div className="w-7 h-7 rounded-full hr-tint-accent text-[10px] font-bold flex items-center justify-center shrink-0">
+                            {String(emp.employeeName || "E").trim().split(/\s+/).slice(0, 2).map((p) => p[0]).join("").toUpperCase()}
+                          </div>
+                        )}
                         <div>
                           <span className="font-bold text-ink block">{emp.employeeName}</span>
                           <span className="text-[10px] text-accent font-data">{emp.employeeId}</span>

@@ -239,20 +239,137 @@ def _serialize_payslip(p: PayslipRecord) -> dict[str, Any]:
     }
 
 
-def _serialize_lop(l: LopRecord) -> dict[str, Any]:
+def _parse_money_value(raw: Any) -> Decimal:
+    """Safely parse numbers, numeric strings, or '6.5 L' strings into a non-negative Decimal."""
+    if raw is None or isinstance(raw, bool):
+        return ZERO
+    if isinstance(raw, Decimal):
+        return max(ZERO, raw)
+    if isinstance(raw, (int, float)):
+        try:
+            d = Decimal(str(raw))
+            return max(ZERO, d) if d.is_finite() else ZERO
+        except Exception:
+            return ZERO
+    text = str(raw).strip()
+    if not text:
+        return ZERO
+    import re
+    lakh_match = re.search(r"([\d,.]+)\s*(?:lpa|lakhs?|l)\b", text, re.IGNORECASE)
+    if lakh_match:
+        try:
+            val = Decimal(lakh_match.group(1).replace(",", ""))
+            return max(ZERO, val * Decimal("100000"))
+        except Exception:
+            return ZERO
+    cleaned = re.sub(r"[^\d.\-]", "", text)
+    if not cleaned or cleaned in {"-", ".", "-."}:
+        return ZERO
+    try:
+        d = Decimal(cleaned)
+        return max(ZERO, d) if d.is_finite() else ZERO
+    except Exception:
+        return ZERO
+
+
+def _resolve_employee_monthly_gross(emp: Employee | None, sal: SalaryStructure | None) -> Decimal:
+    """Resolve an employee's monthly gross salary from SalaryStructure or profile JSON."""
+    if sal is not None:
+        gross = q2(sal.gross_salary)
+        if gross > ZERO:
+            return gross
+        monthly_ctc = q2(sal.monthly_ctc)
+        if monthly_ctc > ZERO:
+            return monthly_ctc
+        annual_ctc = q2(sal.annual_ctc)
+        if annual_ctc > ZERO:
+            return q2(annual_ctc / Decimal("12"))
+        basic = q2(sal.basic_salary)
+        if basic > ZERO:
+            return basic
+
+    if emp is not None and getattr(emp, "profile_json", None):
+        try:
+            profile = json.loads(emp.profile_json or "{}")
+        except Exception:
+            profile = {}
+        if isinstance(profile, dict):
+            for key in ("grossSalary", "grossMonthly", "gross", "monthlyCTC", "monthlyCtc"):
+                val = _parse_money_value(profile.get(key))
+                if val > ZERO:
+                    return q2(val)
+            for key in ("annualCTC", "annualCtc", "ctc"):
+                val = _parse_money_value(profile.get(key))
+                if val > ZERO:
+                    return q2(val / Decimal("12"))
+            for obj_key in ("salary", "salary_breakdown"):
+                obj = profile.get(obj_key)
+                if isinstance(obj, dict):
+                    for key in ("gross", "grossSalary", "monthlyCTC", "monthlyCtc"):
+                        val = _parse_money_value(obj.get(key))
+                        if val > ZERO:
+                            return q2(val)
+                    for key in ("annualCTC", "annualCtc", "ctc"):
+                        val = _parse_money_value(obj.get(key))
+                        if val > ZERO:
+                            return q2(val / Decimal("12"))
+                    basic_val = _parse_money_value(obj.get("basic") or obj.get("basicSalary"))
+                    if basic_val > ZERO:
+                        return q2(basic_val)
+                elif isinstance(obj, (str, int, float)):
+                    raw_str = str(obj).strip()
+                    val = _parse_money_value(raw_str)
+                    if val > ZERO:
+                        if "l" in raw_str.lower() or val > Decimal("300000"):
+                            return q2(val / Decimal("12"))
+                        return q2(val)
+            for key in ("basicSalary", "basic"):
+                val = _parse_money_value(profile.get(key))
+                if val > ZERO:
+                    return q2(val)
+    return ZERO
+
+
+def _serialize_lop(
+    l: LopRecord,
+    *,
+    emp: Employee | None = None,
+    sal: SalaryStructure | None = None,
+) -> dict[str, Any]:
+    days_val = float(l.days or 0)
+    days_dec = q2(days_val)
+    daily_rate = q2(getattr(l, "daily_rate", 0))
+    deduction = q2(l.deduction_amount)
+
+    if (daily_rate <= ZERO or deduction <= ZERO) and days_dec > ZERO:
+        monthly_gross = _resolve_employee_monthly_gross(emp, sal)
+        if monthly_gross > ZERO:
+            if daily_rate <= ZERO:
+                daily_rate = q2(monthly_gross / Decimal("30"))
+            if deduction <= ZERO:
+                deduction = q2(daily_rate * days_dec)
+        elif daily_rate > ZERO and deduction <= ZERO:
+            deduction = q2(daily_rate * days_dec)
+        elif deduction > ZERO and daily_rate <= ZERO:
+            daily_rate = q2(deduction / days_dec)
+
     return {
         "id": l.id,
         "employeeId": l.employee_id,
-        "employeeName": l.employee_name or l.employee_id,
-        "department": l.department or "Engineering",
+        "employeeName": l.employee_name or (emp.name if emp else l.employee_id),
+        "department": l.department or (emp.department if emp else "General"),
+        "designation": (emp.designation if emp and emp.designation else "Team Member"),
         "payrollMonth": l.payroll_month,
         "fromDate": l.from_date,
         "toDate": l.to_date,
-        "days": float(l.days or 0),
+        "days": days_val,
+        "lopDays": days_val,
         "lopType": l.lop_type,
         "reason": l.reason or "",
-        "dailyRate": _d(getattr(l, "daily_rate", 0)),
-        "deductionAmount": _d(l.deduction_amount),
+        "remarks": getattr(l, "reviewed_comment", None) or "",
+        "dailyRate": _d(daily_rate),
+        "deductionAmount": _d(deduction),
+        "totalDeduction": _d(deduction),
         "status": l.status,
         "reviewedBy": l.reviewed_by,
         "reviewedComment": getattr(l, "reviewed_comment", None),
@@ -477,7 +594,10 @@ class LopCreate(BaseModel):
     days: float = Field(default=1.0, gt=0)
     lopType: str = "Full Day"
     reason: str | None = None
+    remarks: str | None = None
+    dailyRate: float | None = None
     deductionAmount: float | None = None
+    directApprove: bool = False
 
 
 class LopUpdate(BaseModel):
@@ -1619,11 +1739,45 @@ def download_payslip_pdf(
 
 
 @router.get("/payroll/lop")
-def list_lop_records(user: CurrentUser = Depends(authenticate), db: Session = Depends(get_db)):
+def list_lop_records(
+    payrollMonth: str | None = Query(default=None),
+    department: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+    user: CurrentUser = Depends(authenticate),
+    db: Session = Depends(get_db),
+):
     _deny_it_admin_salary(user)
-    stmt = select(LopRecord).where(LopRecord.employee_id.in_(_payroll_employee_ids(db, user)))
+    accessible_ids = _payroll_employee_ids(db, user)
+    if not accessible_ids:
+        return {"count": 0, "data": []}
+    stmt = select(LopRecord).where(LopRecord.employee_id.in_(accessible_ids))
+    if payrollMonth and payrollMonth.strip() and payrollMonth.strip().lower() != "all":
+        stmt = stmt.where(func.lower(func.trim(LopRecord.payroll_month)).in_(pay_period_variants(payrollMonth)))
+    if department and department.strip() and department.strip().lower() != "all":
+        stmt = stmt.where(func.lower(func.trim(LopRecord.department)) == department.strip().lower())
+    if status_filter and status_filter.strip() and status_filter.strip().lower() != "all":
+        norm_status = status_filter.strip().lower()
+        if norm_status == "pending approval":
+            stmt = stmt.where(func.lower(func.trim(LopRecord.status)).in_(["pending", "pending approval"]))
+        else:
+            stmt = stmt.where(func.lower(func.trim(LopRecord.status)) == norm_status)
     rows = db.scalars(stmt.order_by(LopRecord.created_at.desc())).all()
-    items = [_serialize_lop(l) for l in rows]
+    if not rows:
+        return {"count": 0, "data": []}
+
+    emp_ids = list({l.employee_id for l in rows})
+    emp_map: dict[str, Employee] = {
+        e.id: e for e in db.scalars(select(Employee).where(Employee.id.in_(emp_ids))).all()
+    }
+    sal_map: dict[str, SalaryStructure] = {}
+    for s in db.scalars(
+        select(SalaryStructure)
+        .where(SalaryStructure.employee_id.in_(emp_ids), SalaryStructure.status == "Active")
+        .order_by(SalaryStructure.effective_from.desc(), SalaryStructure.created_at.desc())
+    ).all():
+        sal_map.setdefault(s.employee_id, s)
+
+    items = [_serialize_lop(l, emp=emp_map.get(l.employee_id), sal=sal_map.get(l.employee_id)) for l in rows]
     return {"count": len(items), "data": items}
 
 
@@ -1645,46 +1799,57 @@ def create_lop_record(
             SalaryStructure.employee_id == employee_id,
             SalaryStructure.status == "Active",
         )
+        .order_by(SalaryStructure.effective_from.desc(), SalaryStructure.created_at.desc())
     ).first()
-    if sal and q2(sal.gross_salary) > ZERO:
-        daily_rate = q2(q2(sal.gross_salary) / Decimal("30"))
-        deduction = q2(daily_rate * q2(payload.days))
+    monthly_gross = _resolve_employee_monthly_gross(emp, sal)
+    days_dec = q2(payload.days)
+    if monthly_gross > ZERO:
+        daily_rate = q2(monthly_gross / Decimal("30"))
+        deduction = q2(daily_rate * days_dec)
+    elif payload.dailyRate and q2(payload.dailyRate) > ZERO:
+        daily_rate = q2(payload.dailyRate)
+        deduction = q2(daily_rate * days_dec)
     else:
         deduction = q2(payload.deductionAmount or 0)
-        daily_rate = q2(deduction / q2(payload.days)) if payload.days else ZERO
+        daily_rate = q2(deduction / days_dec) if days_dec > ZERO else ZERO
 
     now = now_iso()
+    can_direct_approve = bool(payload.directApprove and _role(user) in _PAYROLL_ADMIN_ROLES | {"MANAGER"})
+    initial_status = "Approved" if can_direct_approve else "Pending"
     rec = LopRecord(
         id=f"LOP_{secrets.token_hex(4)}",
         tenant_id=tenant_id,
         employee_id=employee_id,
         employee_name=payload.employeeName or (emp.name if emp else employee_id),
-        department=payload.department or (emp.department if emp else "Engineering"),
-        payroll_month=payload.payrollMonth.strip(),
+        department=payload.department or (emp.department if emp else "General"),
+        payroll_month=normalize_pay_period(payload.payrollMonth.strip()),
         from_date=payload.fromDate.strip(),
         to_date=payload.toDate.strip(),
-        days=payload.days,
+        days=float(days_dec),
         lop_type=payload.lopType.strip(),
         reason=payload.reason,
         daily_rate=daily_rate,
         deduction_amount=float(deduction),
-        status="Pending",
+        status=initial_status,
+        reviewed_by=user.employee_id if can_direct_approve else None,
+        reviewed_comment=(payload.remarks or "").strip() or None,
+        approved_at=now if can_direct_approve else None,
         created_at=now,
         updated_at=now,
     )
     db.add(rec)
     record_payroll_audit(
         db,
-        action="LOP_CREATED",
+        action="LOP_CREATED_APPROVED" if can_direct_approve else "LOP_CREATED",
         actor_id=user.employee_id,
         actor_name=user.email,
         actor_role=user.role,
         target_id=rec.id,
         target_name=rec.employee_name or employee_id,
-        details={"days": payload.days, "payrollMonth": rec.payroll_month, "deductionAmount": float(deduction)},
+        details={"days": float(days_dec), "payrollMonth": rec.payroll_month, "deductionAmount": float(deduction)},
     )
     db.commit()
-    return {"success": True, "id": rec.id, "data": _serialize_lop(rec)}
+    return {"success": True, "id": rec.id, "data": _serialize_lop(rec, emp=emp, sal=sal)}
 
 
 @router.patch("/payroll/lop/{lop_id}")
@@ -1698,14 +1863,23 @@ def review_lop_record(
     if not rec or rec.employee_id not in _payroll_employee_ids(db, user):
         raise AppError(status.HTTP_404_NOT_FOUND, "LOP record not found.")
     next_status = payload.status.strip().title()
+    if next_status == "Pending Approval":
+        next_status = "Pending"
     if next_status not in {"Approved", "Rejected", "Cancelled", "Pending"}:
         raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid LOP status.")
     rec.status = next_status
     rec.reviewed_by = user.employee_id
-    rec.reviewed_comment = payload.comment
+    if payload.comment is not None:
+        rec.reviewed_comment = payload.comment
     rec.updated_at = now_iso()
     if next_status == "Approved":
         rec.approved_at = rec.updated_at
+    emp = db.get(Employee, rec.employee_id)
+    sal = db.scalars(
+        select(SalaryStructure)
+        .where(SalaryStructure.employee_id == rec.employee_id, SalaryStructure.status == "Active")
+        .order_by(SalaryStructure.effective_from.desc(), SalaryStructure.created_at.desc())
+    ).first()
     record_payroll_audit(
         db,
         action=f"LOP_{next_status.upper()}",
@@ -1717,7 +1891,7 @@ def review_lop_record(
         details={"status": next_status, "comment": payload.comment},
     )
     db.commit()
-    return {"success": True, "data": _serialize_lop(rec)}
+    return {"success": True, "data": _serialize_lop(rec, emp=emp, sal=sal)}
 
 
 # ============================================================

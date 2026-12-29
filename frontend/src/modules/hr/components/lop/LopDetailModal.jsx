@@ -24,7 +24,7 @@ export const LopDetailModal = ({ record, onClose }) => {
                 <h3 className="font-bold text-ink text-base">{record.id}</h3>
                 <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
                   isApproved ? "bg-good/15 text-good border-good/30" :
-                  isPending ? "bg-amber-500/10 text-amber-300 border-amber-500/30" :
+                  isPending ? "hr-tint-warn border-transparent" :
                   isRejected ? "bg-bad/15 text-bad border-bad/30" :
                   "bg-surface2 text-muted border-line"
                 }`}>

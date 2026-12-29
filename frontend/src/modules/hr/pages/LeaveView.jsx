@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { KPITile } from '../components/KPITile.jsx';
 import { LeaveCalendar } from '../components/LeaveCalendar.jsx';
-import CompanyHolidayCalendar from '../../../components/CompanyHolidayCalendar.jsx';
 import { loadHolidays, syncHolidaysFromApi } from '../services/holidayStore.js';
 import { PendingLeaveApprovals } from '../components/leave/PendingLeaveApprovals.jsx';
 import { loadLeaveRequests, getEmployeeLeaveBalance, canUserApproveLeave, subscribeLeave, syncLeavesFromApi } from '../services/leaveService.js';
@@ -10,20 +10,15 @@ import { Icon } from '../components/Icon.jsx';
 
 
 export const LeaveView = ({ currentUser, selectedCalDay, setSelectedCalDay, onTriggerToast }) => {
-  const [activeTab, setActiveTab] = useState(() => {
-    try {
-      if (typeof window !== "undefined") {
-        const params = new URLSearchParams(window.location.search);
-        if (params.get("tab") === "holidays") return "holidays";
-      }
-      const saved = sessionStorage.getItem("hrms_leave_tab");
-      if (saved === "holidays") {
-        sessionStorage.removeItem("hrms_leave_tab");
-        return "holidays";
-      }
-    } catch (e) {}
-    return "leave";
-  });
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    if (params.get("tab") === "holidays") {
+      navigate("/hr/holidays", { replace: true });
+    }
+  }, [location.search, navigate]);
 
   const [holidays, setHolidays] = useState(() => loadHolidays());
   const [leaveRequests, setLeaveRequests] = useState(() => loadLeaveRequests());
@@ -53,21 +48,6 @@ export const LeaveView = ({ currentUser, selectedCalDay, setSelectedCalDay, onTr
       unsubLeave();
     };
   }, []);
-
-  const handleTabSwitch = (tab) => {
-    setActiveTab(tab);
-    setSelectedKpi(null);
-    try {
-      const url = new URL(window.location.href);
-      url.pathname = "/hr/leave";
-      if (tab === "holidays") {
-        url.searchParams.set("tab", "holidays");
-      } else {
-        url.searchParams.delete("tab");
-      }
-      window.history.replaceState({}, "", url.toString());
-    } catch (e) {}
-  };
 
   const todayIso = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata",
@@ -171,77 +151,23 @@ export const LeaveView = ({ currentUser, selectedCalDay, setSelectedCalDay, onTr
     setSelectedKpi(prev => prev === key ? null : key);
   return (
     <div className="flex flex-col gap-4 w-full min-w-0">
-      {/* ================= UNIFIED SLIM PAGE HEADER ================= */}
-      <div className="glass-card !p-3.5 rounded-2xl">
+      {/* ================= PAGE HEADER ================= */}
+      <div className="hr-surface-elevated rounded-2xl px-5 py-4">
         <div className="flex flex-wrap items-center justify-between gap-3 w-full">
-          {/* Segmented Tab Switcher */}
-          <div
-            role="tablist"
-            aria-label="Leave Management Navigation"
-            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-surface2/80"
-            onKeyDown={(e) => {
-              if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
-                e.preventDefault();
-                handleTabSwitch(activeTab === "leave" ? "holidays" : "leave");
-              }
-            }}
-          >
-            <button
-              type="button"
-              role="tab"
-              id="tab-leave-overview"
-              aria-selected={activeTab === "leave"}
-              aria-controls="tabpanel-leave-overview"
-              tabIndex={activeTab === "leave" ? 0 : -1}
-              onClick={() => handleTabSwitch("leave")}
-              className={`h-8 px-3.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                activeTab === "leave"
-                  ? "bg-surface text-ink shadow-sm"
-                  : "text-muted hover:text-ink"
-              }`}
-            >
-              <Icon name="calendar" className={`w-3.5 h-3.5 ${activeTab === "leave" ? "text-accent" : ""}`} />
-              <span>Leave Overview</span>
-              {pendingCount > 0 && (
-                <span
-                  className={`text-[11px] px-1.5 py-0.5 rounded-full font-semibold font-data tabular-nums ${
-                    activeTab === "leave" ? "bg-accent/12 text-accent" : "bg-surface text-muted"
-                  }`}
-                >
-                  {pendingCount}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              id="tab-leave-holidays"
-              aria-selected={activeTab === "holidays"}
-              aria-controls="tabpanel-leave-holidays"
-              tabIndex={activeTab === "holidays" ? 0 : -1}
-              onClick={() => handleTabSwitch("holidays")}
-              className={`h-8 px-3.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                activeTab === "holidays"
-                  ? "bg-surface text-ink shadow-sm"
-                  : "text-muted hover:text-ink"
-              }`}
-            >
-              <Icon name="sun" className={`w-3.5 h-3.5 ${activeTab === "holidays" ? "text-accent" : ""}`} />
-              <span>Holiday Calendar</span>
-              {officialNovCount > 0 && (
-                <span
-                  className={`text-[11px] px-1.5 py-0.5 rounded-full font-semibold font-data tabular-nums ${
-                    activeTab === "holidays" ? "bg-accent/12 text-accent" : "bg-surface text-muted"
-                  }`}
-                >
-                  {officialNovCount}
-                </span>
-              )}
-            </button>
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl shrink-0 hr-tint-accent flex items-center justify-center">
+              <Icon name="calendar" className="w-[18px] h-[18px]" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="font-display font-semibold text-base text-ink tracking-tight leading-snug">
+                Leave Requests
+              </h2>
+              <p className="text-xs text-muted mt-0.5 leading-relaxed">
+                Track leave balances, review pending requests, and manage monthly time off.
+              </p>
+            </div>
           </div>
 
-          {/* Apply Leave Button: Available to ALL users (Employees, Managers & HR) */}
           <button
             type="button"
             onClick={() => setIsApplyModalOpen(true)}
@@ -253,14 +179,8 @@ export const LeaveView = ({ currentUser, selectedCalDay, setSelectedCalDay, onTr
         </div>
       </div>
 
-      {/* ================= TAB 1: LEAVE OVERVIEW ================= */}
-      {activeTab === "leave" && (
-        <div
-          role="tabpanel"
-          id="tabpanel-leave-overview"
-          aria-labelledby="tab-leave-overview"
-          className="flex flex-col gap-3 min-w-0 animate-fade-in"
-        >
+      {/* ================= LEAVE REQUESTS CONTENT ================= */}
+      <div className="flex flex-col gap-4 min-w-0 animate-fade-in">
           {/* Role-Aware KPI Row */}
           {isPrivileged ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 items-stretch w-full min-w-0">
@@ -291,7 +211,7 @@ export const LeaveView = ({ currentUser, selectedCalDay, setSelectedCalDay, onTr
                 label={`Public Holidays (${monthLabel})`}
                 icon="calendar"
                 trend={novHolidaySummary}
-                onClick={() => handleTabSwitch("holidays")}
+                onClick={() => navigate("/hr/holidays")}
               />
             </div>
           ) : (
@@ -322,7 +242,7 @@ export const LeaveView = ({ currentUser, selectedCalDay, setSelectedCalDay, onTr
                 label={`Public Holidays (${monthLabel})`}
                 icon="calendar"
                 trend={novHolidaySummary}
-                onClick={() => handleTabSwitch("holidays")}
+                onClick={() => navigate("/hr/holidays")}
               />
             </div>
           )}
@@ -415,20 +335,7 @@ export const LeaveView = ({ currentUser, selectedCalDay, setSelectedCalDay, onTr
               />
             </div>
           </div>
-        </div>
-      )}
-
-      {/* ================= TAB 2: HOLIDAY CALENDAR PANEL ================= */}
-      {activeTab === "holidays" && (
-        <div
-          role="tabpanel"
-          id="tabpanel-leave-holidays"
-          aria-labelledby="tab-leave-holidays"
-          className="animate-fade-in"
-        >
-          <CompanyHolidayCalendar />
-        </div>
-      )}
+      </div>
 
       {/* Apply Leave Modal */}
       <ApplyLeaveModal

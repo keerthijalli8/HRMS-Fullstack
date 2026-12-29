@@ -19,9 +19,10 @@ export const navItems = [
   { id: "teams", path: "/teams", label: "Teams", icon: "users" },
   { id: "attendance", path: "/attendance", label: "Attendance", icon: "clock" },
   { id: "shifts-roster", path: "/shifts-roster", label: "Shifts & Roster", icon: "clock" },
-  { id: "leave", path: "/leave", label: "Leave Management", icon: "calendar", badge: 3 },
+  { id: "leave", path: "/leave", label: "Leave Requests", icon: "calendar", badge: 3 },
+  { id: "holidays", path: "/holidays", label: "Holiday Calendar", icon: "sun" },
   { id: "lop", path: "/lop", label: "LOP Management", icon: "alert-triangle" },
-  { id: "payroll", path: "/payroll", label: "Payroll", icon: "dollar-sign" },
+  { id: "payroll", path: "/payroll", label: "Payroll & Payslips", icon: "dollar-sign" },
   { id: "benefits-allowances", path: "/benefits-allowances", label: "Benefits & Allowances", icon: "shield" },
   { id: "onboarding", path: "/onboarding", label: "Onboarding", icon: "user-check" },
   { id: "performance", path: "/performance", label: "Performance", icon: "trending-up" },
@@ -30,7 +31,8 @@ export const navItems = [
   { id: "audit-logs", path: "/audit-logs", label: "Audit Logs", icon: "shield", hrOnly: true },
   { id: "announcements", path: "/announcements", label: "Announcements", icon: "megaphone" },
   { id: "notifications", path: "/notifications", label: "Notifications", icon: "bell" },
-  { id: "hr-settings", path: "/hr-settings", label: "HR Settings", icon: "settings" }
+  { id: "hr-settings", path: "/hr-settings", label: "HR Settings", icon: "settings" },
+  { id: "my-profile", path: "/my-profile", label: "My Profile", icon: "user" }
 ];
 
 // Re-export canonical 12 enterprise employees
