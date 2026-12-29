@@ -5,6 +5,7 @@ import { ToastProvider } from './context/ToastContext.jsx';
 import { ThemeProvider } from './context/ThemeContext.jsx';
 import { AuthProvider, FACE_ENABLED, useAuth } from './auth/AuthContext.jsx';
 import { RoleGuard } from './auth/RoleGuard.jsx';
+import DashboardChatbot from './components/chatbot/DashboardChatbot.jsx';
 import { getHomeRouteForRoles } from './auth/roles.js';
 import { Layout } from './modules/auth/components/layout/Layout.jsx';
 
@@ -168,6 +169,7 @@ export function App() {
             <Route path="/" element={<RootRedirect />} />
             <Route path="*" element={<RootRedirect />} />
           </Routes>
+          <DashboardChatbot />
           </ThemeProvider>
         </AuthProvider>
       </ToastProvider>

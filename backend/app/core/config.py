@@ -88,6 +88,16 @@ def resolve_database_url(
     return normalize_database_url(candidate, sqlite_fallback_path)
 
 
+def _bounded_chatbot_setting(name, default, minimum, maximum, convert):
+    try:
+        value = convert(os.getenv(name, str(default)))
+        if not minimum <= value <= maximum:
+            return default
+        return value
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
 class Settings:
     """Runtime settings for the FastAPI backend."""
 
@@ -166,6 +176,16 @@ class Settings:
         self.razorpay_key_id: str = os.getenv("RAZORPAY_KEY_ID", "").strip()
         self.razorpay_key_secret: str = os.getenv("RAZORPAY_KEY_SECRET", "").strip()
         self.razorpay_webhook_secret: str = os.getenv("RAZORPAY_WEBHOOK_SECRET", "").strip()
+        # Chat is read-only. External processing requires an explicit deployment approval.
+        self.chatbot_enabled = os.getenv("CHATBOT_ENABLED", "true").strip().lower() in {"1", "true", "yes"}
+        self.chatbot_provider = os.getenv("CHATBOT_PROVIDER", "local").strip().lower()
+        self.chatbot_external_ai_approved = os.getenv("CHATBOT_EXTERNAL_AI_APPROVED", "false").strip().lower() in {"1", "true", "yes"}
+        self.chatbot_external_ai_tenants = frozenset(value.strip() for value in os.getenv("CHATBOT_EXTERNAL_AI_TENANTS", "").split(",") if value.strip())
+        self.chatbot_external_ai_platform_approved = os.getenv("CHATBOT_EXTERNAL_AI_PLATFORM_APPROVED", "false").strip().lower() in {"1", "true", "yes"}
+        self.gemini_api_key = os.getenv("GEMINI_API_KEY", "").strip()
+        self.gemini_model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+        self.chatbot_request_timeout = _bounded_chatbot_setting("CHATBOT_REQUEST_TIMEOUT", 8.0, 1.0, 30.0, float)
+        self.chatbot_rate_limit = _bounded_chatbot_setting("CHATBOT_RATE_LIMIT", 15, 1, 60, int)
         self.tenant_context_hmac_secret: str = (
             os.getenv("TENANT_CONTEXT_HMAC_SECRET", "").strip()
             or self.tenant_context_secret
