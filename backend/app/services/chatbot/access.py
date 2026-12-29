@@ -5,7 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.security import (
-    AppError, CurrentUser, _canonical_role, _direct_report_ids, ensure_tenant_access, get_employee_access_status,
+    AppError, CurrentUser, _canonical_role, _direct_report_ids, active_task_assignee_filters, assigned_department_filters, ensure_tenant_access, get_employee_access_status, get_task_team_employee_ids,
     require_platform_admin, require_verified_tenant_context, resolve_employee_tenant_context,
 )
 from app.models.core import Department, Employee, Organization, TenantRecord, UserAccount
@@ -87,7 +87,7 @@ PREFERRED = {
 ROLE_PROMPTS = {
     "employee": {"attendance": "What is my attendance today?", "leave_requests": "What is my leave request status?", "tasks": "What tasks are assigned to me?"},
     "it-admin": {"attendance": "What is my attendance today?", "leave_requests": "What is my leave request status?"},
-    "manager": {"employees": "How many employees are in my department?", "tasks": "What tasks are pending for my team?"},
+    "manager": {"employees": "How many employees are in my managed team?", "tasks": "What tasks are pending for my team?"},
     "team-lead": {"employees": "How many team members can I view?", "tasks": "What tasks are pending for my team?"},
 }
 
@@ -187,9 +187,24 @@ class Access:
             (Department.organization_id == self.organization) | Department.organization_id.is_(None))
 
     def assigned_departments(self):
-        stmt = self.department_query().where(Department.manager_id == self.user.employee_id,
-                                               func.lower(func.trim(Department.status)) == "active")
+        stmt = select(Department).where(*assigned_department_filters(self.user, self.tenant))
         return [str(row.name).strip().lower() for row in self.db.scalars(stmt)]
+
+    def team_directory_ids(self):
+        allowed, _ = self.employee_ids()
+        ids = get_task_team_employee_ids(self.db, self.user)
+        stmt = allowed.where(Employee.id.in_(ids), Employee.id != self.user.employee_id,
+                             *active_task_assignee_filters())
+        if self.role == "TEAM_LEAD":
+            # Team Lead's live directory excludes higher-level system roles after loading task assignees.
+            stmt = stmt.where(func.lower(func.replace(func.replace(func.trim(Employee.role), "_", " "), "-", " "))
+                              .in_(("employee", "staff", "team member", "associate", "intern")))
+        return stmt
+
+    def department_headcount_ids(self):
+        allowed, _ = self.employee_ids()
+        names = self.assigned_departments()
+        return allowed.where(func.lower(func.trim(Employee.department)).in_(names))
 
     def employee_ids(self, requested_scope="auto", *, own_only=False):
         stmt = select(Employee.id).where(Employee.organization_id == self.organization,
@@ -202,7 +217,7 @@ class Access:
             direct = _direct_report_ids(self.db, self.user, self.tenant)
             departments = self.assigned_departments()
             stmt = stmt.where(Employee.id.in_(direct | {self.user.employee_id}) | department.in_(departments))
-            label = "your assigned team or department"
+            label = "your authorized assigned departments and reporting relationships (including your own records)"
         elif requested_scope in {"department", "team"} or policy in DEPARTMENT_SCOPES:
             stmt = stmt.where(department == (self.me.department or "").strip().lower())
             label = "your department"

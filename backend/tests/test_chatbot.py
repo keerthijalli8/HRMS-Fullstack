@@ -150,7 +150,7 @@ def metrics(response):
     ("admin", "admin", "How many employees are in my organization?", "Employees", 8),
     ("hr", "hr", "How many employees are present today?", "Employees recorded present", 3),
     ("it", "it-admin", "How many IT assets are assigned?", "Total", 1),
-    ("manager", "manager", "How many employees are in my department?", "Employees", 4),
+    ("manager", "manager", "How many employees are in my department?", "Employees", 3),
     ("lead", "team-lead", "What tasks are pending for my team?", "Outstanding", 1),
     ("employee", "employee", "How many leave requests are pending?", "Pending", 1),
 ])
@@ -176,7 +176,7 @@ def test_auth_and_dashboard_isolation(chat_env):
 
 def test_scope_totals_and_cross_tenant(chat_env):
     client, login, _, _ = chat_env
-    for eid, dashboard, expected in [("admin", "admin", 3), ("hr", "hr", 3), ("manager", "manager", 2), ("lead", "team-lead", 1), ("employee", "employee", 1), ("adminb", "admin", 1)]:
+    for eid, dashboard, expected in [("admin", "admin", 3), ("hr", "hr", 3), ("manager", "manager", 1), ("lead", "team-lead", 1), ("employee", "employee", 1), ("adminb", "admin", 1)]:
         assert metrics(ask(client, login(eid), dashboard, 'attendance today'))['Employees recorded present'] == expected
     manager = login('manager')
     assert 'Test task peer' not in ask(client, manager, 'manager', 'pending team tasks').text
@@ -201,7 +201,7 @@ def test_personal_payroll_and_leave(chat_env):
     assert ask(client, login('it'), 'it-admin', 'payroll status').status_code == 403
     assert ask(client, login('manager'), 'manager', 'payroll status').status_code == 403
     balance = ok(ask(client, employee, 'employee', 'what is my remaining leave balance?'))
-    assert balance['statistics'][0]['value'] == sum(row[3] for row in balance['table']['rows'] if row[0] in {'Casual Leave', 'Sick Leave', 'Earned Leave'})
+    assert balance['statistics'][0]['value'] == sum(row[3] for row in balance['table']['rows'] if row[0] in {'Casual Leave', 'Sick Leave', 'Earned Leave', 'Comp-off'})
     assert 'Comp-off and other leave types are listed separately' in balance['answer']
     policy = ok(ask(client, employee, 'employee', 'leave policy'))
     assert policy['table']['columns'] == ['Leave type', 'Annual days']
@@ -389,3 +389,232 @@ def test_every_registered_capability_retrieves_or_guides(chat_env):
         assert response["sources"], (name, response)
         token = jwt.decode(response["context_token"], settings.jwt_secret, algorithms=[settings.jwt_algorithm], audience="hrms-chatbot")
         assert token["choice"]["intent"] == name, (name, token["choice"])
+
+
+def test_manager_headcount_matches_dashboard_directory(chat_env):
+    client, login, _, _ = chat_env
+    manager = login('manager')
+    directory = ok(client.get('/api/v1/employees?taskAssignees=true', headers=manager))
+    response = metrics(ask(client, manager, 'manager', 'How many employees are in my department?'))
+    assert directory['count'] == 3
+    assert response['Employees'] == directory['count']
+
+
+def test_dashboard_data_consistency_all_capabilities(chat_env):
+    """Compare 31 data tools with dashboard API payloads and three guidance tools with their route/permission contracts."""
+    client, login, sessions, _ = chat_env
+    today = company_today()
+    today_key = today.isoformat()
+    period = today.strftime("%B %Y")
+    with sessions.begin() as db:
+        db.add_all([
+            m.Employee(id="inactive-engineer", name="Inactive fixture", work_email="inactive@example.test",
+                       department="Engineering", designation="Developer", organization_id="org-a", is_active=0),
+            m.Department(id="dept-empty", name="Empty", code="EMPTY", tenant_id="tenant-a", organization_id="org-a"),
+            m.JobPosting(id="job-a", tenant_id="tenant-a", title="Synthetic job", department="Engineering", status="OPEN", openings=3),
+            m.PayrollRun(id="legacy-run", organization_id=None, tenant_id=None, pay_period=period, status="Approved"),
+            m.JobPosting(id="job-b", tenant_id="tenant-b", title="Other job", department="Engineering", status="OPEN"),
+            m.ItAsset(id="in-stock", asset_tag="STOCK-TEST", name="Synthetic stock", tenant_id="tenant-a", status="Available"),
+            m.ItSoftware(id="sw-a", tenant_id="tenant-a", name="Test software", total_seats=10, used_seats=3),
+            m.ItSoftware(id="sw-b", tenant_id="tenant-b", name="Other software", total_seats=20, used_seats=20),
+            m.SupportTicket(id="ticket-a", tenant_id="tenant-a", employee_id="employee", subject="Test issue", description="Synthetic", status="new"),
+            m.SupportTicket(id="ticket-own", tenant_id="tenant-a", employee_id="manager", subject="Test own", description="Synthetic", status="resolved"),
+            m.SupportTicket(id="ticket-b", tenant_id="tenant-b", employee_id="other", subject="Other issue", description="Synthetic"),
+            m.OrgIntegration(id="int-a", tenant_id="tenant-a", name="Test integration", connection_status="Connected"),
+            m.OrgIntegration(id="int-b", tenant_id="tenant-b", name="Other integration", connection_status="Connected"),
+            m.ApprovalWorkflow(id="wf-a", tenant_id="tenant-a", name="Test workflow", kind="workflows"),
+            m.ApprovalWorkflow(id="wf-b", tenant_id="tenant-b", name="Other workflow", kind="workflows"),
+            m.PerformanceReview(id="perf-a", tenant_id="tenant-a", employee_id="employee", status="reviewed"),
+            m.PerformanceReview(id="perf-b", tenant_id="tenant-b", employee_id="other", status="reviewed"),
+            m.OffboardingRecord(id="exit-a", tenant_id="tenant-a", employee_id="peer", last_working_day=today_key, clearance_status="Pending Approval"),
+            m.Shift(id="shift-a", tenant_id="tenant-a", name="Day shift", code="DAY", start_time="09:00", end_time="18:00"),
+            m.SaInvoice(id="invoice-a", company="Alpha", invoice_date=today_key, due_date=today_key,
+                        amount=1200, status="Paid", paid_amount=1200, outstanding_amount=0),
+            m.SubscriptionRequest(id="request-a", company="Alpha", contact_person="Synthetic", email="billing@example.test", status="Pending"),
+            m.AttendanceRecord(id="no-punch", employee_id="lead", work_date=today_key, status="Present"),
+            m.AttendanceRecord(id="old-att", employee_id="employee", work_date=(today-timedelta(days=1)).isoformat(), check_in="09:00", status="Late"),
+            m.LeaveRequest(id="leave-own-escalated", employee_id="employee", leave_type="Sick", start_date=today_key,
+                           end_date=today_key, status="Escalated", days=1),
+            m.LeaveRequest(id="leave-escalated", employee_id="peer", leave_type="Sick", start_date=today_key, end_date=today_key, status="Escalated", days=1),
+            m.TaskItem(id="task-closed", tenant_id="tenant-a", assignee_id="employee", title="Closed alias", status="Closed"),
+            m.TaskItem(id="task-cancelled", tenant_id="tenant-a", assignee_id="employee", title="Cancelled alias", status="Canceled"),
+        ])
+        db.flush()
+        db.add_all([
+            m.JobApplicant(id="app-a", job_id="job-a", tenant_id="tenant-a", full_name="Synthetic candidate", email="candidate-a@example.test"),
+            m.JobApplicant(id="app-b", job_id="job-b", tenant_id="tenant-b", full_name="Other candidate", email="candidate-b@example.test"),
+            m.ShiftAssignment(id="assign-a", employee_id="employee", shift_id="shift-a", effective_date=today_key),
+            m.PayslipRecord(id="legacy-slip", employee_id="employee", payroll_run_id="legacy-run", tenant_id=None,
+                            pay_period=period, employee_name="Synthetic employee", gross_salary=100, net_salary=90, total_deductions=10),
+            m.Holiday(id="holiday-yesterday", tenant_id="tenant-a", title="Past holiday",
+                      holiday_date=(today-timedelta(days=1)).isoformat()),
+        ])
+        sub = db.get(m.OrganizationSubscription, "sub")
+        sub.payment_status = "Paid"
+        sub.billing_cycle = "Annual"
+        sub.total_amount = 1200
+        db.get(m.UserAccount, "account-peer").is_locked = 1
+    headers = {eid: login(eid) for eid in ("sa", "admin", "hr", "it", "manager", "lead", "employee")}
+    dashboards = {"sa": "super-admin", "admin": "admin", "hr": "hr", "it": "it-admin",
+                  "manager": "manager", "lead": "team-lead", "employee": "employee"}
+    verified = set()
+
+    def api(eid, path):
+        return ok(client.get("/api/v1" + path, headers=headers[eid]))
+
+    def chatbot(eid, question):
+        return ok(ask(client, headers[eid], dashboards[eid], question))
+
+    def compare(eid, capability, question, label, expected, scope):
+        response = chatbot(eid, question)
+        actual = {row["label"]: row["value"] for row in response["statistics"]}[label]
+        print(f"CONSISTENCY | {dashboards[eid]} | {question} ({label}) | {expected} | {actual} | {scope} | {'PASS' if actual == expected else 'FAIL'}")
+        assert actual == expected, (capability, label, response)
+        verified.add(capability)
+        return response
+
+    def compare_value(eid, capability, question, expected, actual, scope):
+        print(f"CONSISTENCY | {dashboards[eid]} | {question} | {expected} | {actual} | {scope} | {'PASS' if expected == actual else 'FAIL'}")
+        assert actual == expected, (capability, question)
+        verified.add(capability)
+
+    tenants = api("sa", "/tenants")["data"]
+    compare("sa", "platform_overview", "registered organizations", "Tenants", len(tenants), "platform tenant records")
+    compare("sa", "platform_overview", "active organizations", "Active tenants", sum(row["status"].lower() == "active" for row in tenants), "active tenants")
+    subscription_rows = api("sa", "/platform/organization-subscriptions")["data"]
+    compare("sa", "subscriptions", "subscription status", "Subscriptions", len(subscription_rows), "platform subscriptions")
+    compare("sa", "subscriptions", "subscription requests", "Pending requests", sum(row["status"] == "Pending" for row in api("sa", "/platform/subscription-requests")["data"]), "platform pending registration requests")
+    compare("sa", "expiries", "expiring subscriptions", "Expiring subscriptions",
+            sum(row["status"] == "Active" and bool(row.get("expiryDate")) and today_key <= row["expiryDate"][:10] <= (today+timedelta(days=30)).isoformat() for row in subscription_rows),
+            "active subscriptions expiring within 30 days")
+    license_rows = api("sa", "/platform/licenses")["data"]
+    compare("sa", "licenses", "active licenses", "Licenses", len(license_rows), "platform license records")
+    compare("sa", "licenses", "active licenses", "Active", sum(row["status"] == "Active" and (not row["expiresAt"] or row["expiresAt"][:10] >= today_key) for row in license_rows), "current active licenses")
+    compare("sa", "billing", "billing", "Total", api("sa", "/billing/invoices")["count"], "platform invoices")
+    monthly_revenue = sum(row["totalAmount"] / (12 if row["billingCycle"] in {"Annual", "Yearly"} else 1)
+                          for row in subscription_rows if row["status"] == "Active" and row["paymentStatus"] == "Paid")
+    compare("sa", "billing", "platform revenue", "Monthly paid subscription revenue (INR)", monthly_revenue, "paid active subscriptions, annual divided by 12")
+    compare("sa", "platform_overview", "platform usage", "All platform employee records", api("sa", "/platform/usage")["metrics"]["employees"], "all platform employee records")
+
+    admin_all = api("admin", "/employees?includeInactive=true")["data"]
+    for eid in ("admin", "hr"):
+        compare(eid, "employees", "employee count", "Employees", api(eid, "/employees")["count"], "active dashboard directory")
+        compare(eid, "employees", "employee count", "All employee records", len(admin_all), "tenant directory including inactive")
+    compare("admin", "departments", "department count", "Departments", api("admin", "/departments")["count"], "tenant configured departments including empty")
+    compare("admin", "departments", "department count", "Active departments", sum(row["status"].lower() == "active" for row in api("admin", "/departments")["data"]), "active departments")
+    for eid in ("admin", "hr", "manager", "lead", "employee"):
+        rows = api(eid, f"/attendance?fromDate={today_key}&toDate={today_key}")["data"]
+        present = {row["employeeId"] for row in rows if row["checkIn"]}
+        if eid in {"manager", "lead"}:
+            eligible = api(eid, "/employees?taskAssignees=true")["data"]
+            if eid == "lead":
+                eligible = [row for row in eligible if row["role"] == "EMPLOYEE"]
+            members = {row["id"] for row in eligible}
+            leaves = api(eid, "/leaves")["data"]
+            present = present.intersection(members) - {row["employeeId"] for row in leaves
+                        if row["status"] == "Approved" and row["startDate"] <= today_key <= row["endDate"]}
+        compare(eid, "attendance", "attendance today", "Employees recorded present", len(present), "authorized check-ins on company date")
+    for eid in ("admin", "hr", "employee"):
+        compare(eid, "leave_requests", "pending leave requests", "Pending", api(eid, "/leaves?status=Pending")["count"], "pending authorized leave records")
+    for eid in ("manager", "lead"):
+        eligible = api(eid, "/employees?taskAssignees=true")["data"]
+        if eid == "lead":
+            eligible = [row for row in eligible if row["role"] == "EMPLOYEE"]
+        question = "How many employees are in my department?" if eid == "manager" else "How many team members can I view?"
+        compare(eid, "employees", question, "Employees", len(eligible), "eligible managed team excluding self")
+        members = {row["id"] for row in eligible}
+        leave_count = sum(row["employeeId"] in members and row["status"] == "Pending" for row in api(eid, "/leaves")["data"])
+        compare(eid, "leave_requests", "pending team leave requests", "Pending", leave_count, "managed team pending leaves")
+        tasks = [row for row in api(eid, "/tasks")["data"] if row["assigneeId"] in members]
+        compare(eid, "tasks", "pending team tasks", "Outstanding", sum(row["status"] not in {"Done", "Cancelled"} for row in tasks), "managed team outstanding tasks")
+    compare("manager", "approvals", "pending approvals", "Pending leave requests", api("manager", "/leaves/manager/pending")["count"], "manager reviewer queue excluding self")
+    for eid in ("hr", "employee"):
+        response = api(eid, "/performance")
+        compare(eid, "performance", "performance status", "Total", response["count"], "authorized performance reviews")
+        compare(eid, "performance", "performance status", "Completed", sum(row["status"] == "Completed" for row in response["data"]), "canonical review status")
+    balance = api("employee", "/leaves/balances")["data"]
+    compare("employee", "leave_balance", "my leave balance", "Overview leave balance", balance["totalAvailable"]+balance["compoff"]["available"], "own casual/sick/earned and comp-off")
+    policy = api("employee", "/leaves/policy")["data"]
+    compare_value("employee", "leave_policy", "leave policy", sorted((row["name"], row["annual"]) for row in policy),
+                  sorted(tuple(row) for row in chatbot("employee", "leave policy")["table"]["rows"]), "configured annual quotas")
+    for eid in ("admin", "hr"):
+        payroll = api(eid, f"/payroll/runs?payPeriod={period}")["data"]
+        compare(eid, "payroll", "payroll status this month", "Total", len(payroll), "tenant runs in the current pay period")
+    compare("employee", "payslips", "my payslips", "Released payslips", api("employee", "/payroll/payslips?mine=true")["count"], "own released payslips")
+    user_tasks = api("employee", "/tasks")["data"]
+    compare("employee", "tasks", "my tasks", "Outstanding", sum(row["status"] not in {"Done", "Cancelled"} for row in user_tasks), "own canonical outstanding tasks")
+    compare("employee", "tasks", "my tasks", "Overview pending-task count", sum(row["status"] != "Done" for row in user_tasks), "employee overview excludes only Done")
+    compare("employee", "leave_requests", "my leave requests", "Pending or escalated",
+            sum(row["status"] in {"Pending", "Escalated"} for row in api("employee", "/leaves")["data"]), "employee pending-review count")
+    assignments = api("employee", "/shifts/assignments")["data"]
+    expected_shifts = [[assignments[0]["shift"]["name"], 1]] if assignments else []
+    compare_value("employee", "shifts", "my shift schedule", expected_shifts, chatbot("employee", "my shift schedule")["table"]["rows"], "latest effective own assignment")
+    compare("employee", "holidays", "upcoming holidays", "Upcoming holidays", sum(row["holidayDate"] >= today_key for row in api("employee", "/holidays")["data"]), "own permitted upcoming calendar")
+    compare("employee", "holidays", "holidays yesterday", "Holiday records", sum(row["holidayDate"] == (today-timedelta(days=1)).isoformat() for row in api("employee", "/holidays")["data"]), "authorized calendar for requested date")
+    user = api("employee", "/auth/me")["user"]
+    compare("employee", "profile", "my profile", "Name", user["name"], "authenticated profile")
+    job_rows = api("hr", "/recruitment/jobs")["data"]
+    compare("hr", "recruitment", "job openings and applicants", "Job postings", len(job_rows), "tenant recruitment postings")
+    compare("hr", "recruitment", "job openings and applicants", "Advertised open positions", sum(row["openings"] for row in job_rows if row["status"] in {"Active", "Open", "Published"}), "positions in open postings")
+    compare("hr", "recruitment", "job openings and applicants", "Applications", api("hr", "/recruitment/applicants")["count"], "tenant applicant records")
+    compare("hr", "onboarding", "onboarding status", "Total", api("hr", "/onboarding/candidates")["count"], "tenant onboarding records")
+    offboarding = api("hr", "/offboarding")["data"]
+    compare("hr", "offboarding", "offboarding status", "Total", len(offboarding), "tenant employee exits")
+    compare("hr", "offboarding", "offboarding status", "Pending Approval", sum(row["status"] == "Pending Approval" for row in offboarding), "pending exit approvals")
+    report = api("hr", "/reports/employee")["data"]
+    compare("hr", "reports", "available reports", "Employee records", len(report["table"]), "authorized employee report")
+    compare("admin", "organization", "organization profile", "Organization", api("admin", "/organization")["data"]["name"], "authenticated organization")
+    for eid in ("admin", "it"):
+        permission_rows = api(eid, "/permissions/me")["data"]
+        compare(eid, "permissions", "my permissions", "Enabled modules", sum(bool(value) for value in permission_rows["modules"].values()), "effective own permissions")
+    compare("admin", "workflows", "approval workflows", "Workflow records", len(api("admin", "/workflows")["data"]["workflows"]), "tenant approval workflow records")
+    assets = api("it", "/it/assets")["data"]
+    compare("it", "assets", "IT assets", "Assigned", sum(row["status"] == "assigned" for row in assets), "tenant assigned assets")
+    compare("it", "assets", "IT assets", "In Stock", sum(row["status"] == "in stock" for row in assets), "tenant available assets")
+    software = api("it", "/it/software")["data"]
+    compare("it", "software", "software seat utilization", "Used seats", sum(row["usedSeats"] for row in software), "tenant software seats")
+    compare("it", "accounts", "locked accounts", "Directory records", api("it", "/employees?includeInactive=true")["count"], "IT account directory including active/inactive")
+    compare("it", "accounts", "locked accounts", "Locked accounts", 1, "linked login accounts locked in isolated DB")
+    compare("it", "tickets", "pending support tickets", "Open", sum(row["status"] == "Open" for row in api("it", "/support/tickets")["data"]), "tenant normalized support statuses")
+    compare("manager", "tickets", "support tickets", "Total", api("manager", "/support/tickets")["count"], "authorized tenant support queue")
+    compare("it", "integrations", "connected integrations", "Total", api("it", "/integrations")["count"], "tenant integrations")
+    for eid, capability, question, link, module, action in (
+        ("hr", "add_employee_help", "how do I add a new employee", "/hr/employee-management", "Employees", "Add Employee"),
+        ("employee", "leave_help", "how do I apply for leave", "/employee/leave", "Leaves", "Apply for Leave"),
+        ("employee", "payslip_help", "how do I download my payslips", "/employee/finance/payroll", "Payroll", "View Payroll"),
+    ):
+        perms = api(eid, "/permissions/me")["data"]
+        assert perms["modules"][module] and perms["actions"][module][action]
+        response = chatbot(eid, question)
+        assert response["sources"] and response["answer"]
+        compare_value(eid, capability, question, [link], [row["path"] for row in response["links"]], "authorized application guidance route")
+    assert verified == set(CAPABILITIES)
+
+
+def test_manager_directory_changes_inactive_cross_department_and_empty_team(chat_env):
+    client, login, sessions, _ = chat_env
+    manager = login("manager")
+    def check(expected_team, expected_dept_count):
+        directory = ok(client.get("/api/v1/employees?taskAssignees=true", headers=manager))
+        result = metrics(ask(client, manager, "manager", "How many employees are in my department?"))
+        assert directory["count"] == result["Employees"] == expected_team
+        assert result["Assigned department records"] == expected_dept_count
+        return result
+
+    assert check(3, 4)["Manager included in department records"] == 1
+    with sessions.begin() as db:
+        db.get(m.Employee, "engineer").is_active = 0
+        db.get(m.Employee, "peer").profile_json = json.dumps({"reportingManagerId": "manager"})
+    assert check(3, 4)["Active department records"] == 3  # inactive Engineer replaced by cross-department report
+    with sessions.begin() as db:
+        # Employment status excludes a still-active row from the task-assignee directory.
+        db.get(m.Employee, "peer").employment_status = "EXITED"
+    check(2, 4)
+    with sessions.begin() as db:
+        db.get(m.Department, "dept-a").manager_id = None
+        db.get(m.Department, "dept-b").manager_id = "manager"  # foreign namesake must not grant team access
+        db.get(m.Employee, "employee").profile_json = "{}"
+        db.get(m.Employee, "peer").profile_json = "{}"
+    check(0, 0)
+    # A reporting-date that the recognizer does not support must not substitute today's figures.
+    assert not ok(ask(client, manager, "manager", "attendance last week"))["statistics"]

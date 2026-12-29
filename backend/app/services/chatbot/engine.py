@@ -111,7 +111,7 @@ def recognize(message, previous, role):
     scope = "auto"
     if re.search(r"\b(my|our|assigned) department\b", text):
         scope = "department"
-    elif re.search(r"\b(my|our|assigned) team\b|\bteam members\b", text):
+    elif re.search(r"\b(my|our|assigned|managed) team\b|\bteam (members|tasks|attendance|performance|leave|approvals|size|headcount)\b", text):
         scope = "team"
     elif not re.search(r"\b(my|our) (organization|company|permitted scope)\b", text) and re.search(r"\b(my|mine|myself|own|personal|i have|i am)\b", text):
         scope = "self"
@@ -137,6 +137,9 @@ def answer_question(access: Access, message: str, context_token: str | None) -> 
     suggestions = access.suggestions()
     if BLOCKED.search(message) or MUTATION.search(message.strip()):
         return ChatResponse(answer="The assistant can only read authorized HRMS information and guide you to existing workflows. It cannot access credentials, confidential records, or perform changes.", suggested_questions=suggestions)
+    if re.search(r"\b(last|next|this|previous|current) (week|quarter|year)\b", message, re.I):
+        return ChatResponse(answer="Please choose a supported reporting period: today, yesterday, this month, last month, or all recorded periods.",
+                            suggested_questions=suggestions, context_token=context_token)
     local = recognize(message, previous, access.role)
     if local and not access.allows(local.intent):
         raise AppError(403, "This question is outside your authorized HRMS scope.", code="CHATBOT_PERMISSION_DENIED")

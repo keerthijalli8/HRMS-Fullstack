@@ -18,6 +18,7 @@ from app.core.security import (
     AppError,
     CurrentUser,
     authenticate,
+    active_task_assignee_filters,
     get_task_team_employee_ids,
     hash_pbkdf2_password,
     require_hr,
@@ -198,10 +199,7 @@ def list_employees(
         role = (user.role or "").strip().upper()
         if role not in HR_ROLES and role != "TEAM_LEAD":
             raise AppError(status.HTTP_403_FORBIDDEN, "Only managers and HR can load task assignees.")
-        stmt = stmt.where(
-            Employee.is_active == 1,
-            func.upper(func.trim(Employee.employment_status)) == "ACTIVE",
-        )
+        stmt = stmt.where(*active_task_assignee_filters())
         if role in {"MANAGER", "TEAM_LEAD"}:
             employee_ids = [
                 employee_id

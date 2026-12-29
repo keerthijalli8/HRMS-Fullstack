@@ -76,6 +76,8 @@ Gemini uses Google's [function calling API](https://ai.google.dev/gemini-api/doc
 
 ## Verification
 
+The latest [data consistency verification](CHATBOT-DATA-CONSISTENCY.md) records the Manager correction, all 34 capability reference contracts, the SQLite/PostgreSQL and browser comparison matrices, and updated screenshots. The initial feature verification below is retained as historical context.
+
 The automated backend tests exercise authenticated access for all seven roles, live fixture counts, tenant/employee/department/team restrictions, payroll privacy, permission revocation, wrong dashboard and forged context, empty results, prompt injection, read-only behavior, provider opt-in and redaction, invalid function responses, timeout and rate limits, and smoke coverage of all registered capabilities. The same chatbot tests run against SQLite and a dedicated disposable local PostgreSQL test database.
 
 Recorded verification on the feature branch:
