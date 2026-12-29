@@ -250,7 +250,6 @@ export function AuthProvider({ children }) {
     const accessToken = res.token || res.accessToken;
     if (accessToken) {
       setStoredToken(accessToken);
-      setToken(accessToken);
     }
     if (res.refreshToken) {
       setStoredRefreshToken(res.refreshToken);
@@ -267,8 +266,14 @@ export function AuthProvider({ children }) {
       }
     }
     const normalized = normalizeUser(rawUser);
+    // Commit token, user, and pending2FA together in one React 18 batch so
+    // auth guards and /login redirects never observe an intermediate token-only state.
+    if (accessToken) {
+      setToken(accessToken);
+    }
     setUser(normalized);
     setPending2FA(null);
+    setLoading(false);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(
         new CustomEvent('hrms:auth-changed', {

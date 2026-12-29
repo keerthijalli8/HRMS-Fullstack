@@ -166,6 +166,7 @@ export function Login() {
   const navigate = useNavigate();
   const webcamRef = useRef(null);
   const submittingRef = useRef(false);
+  const passwordSubmittingRef = useRef(false);
   const emailInputRef = useRef(null);
   const passwordInputRef = useRef(null);
 
@@ -181,7 +182,10 @@ export function Login() {
   // Redirect if already authenticated
   useEffect(() => {
     if (isAuthenticated || user) {
-      navigate(needsFaceEnrollment ? '/enroll' : getHomeRouteForRoles(user?.roles), { replace: true });
+      navigate(needsFaceEnrollment ? '/enroll' : getHomeRouteForRoles(user?.roles), {
+        replace: true,
+        flushSync: true,
+      });
     }
   }, [isAuthenticated, user, needsFaceEnrollment, navigate]);
 
@@ -402,6 +406,7 @@ export function Login() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (passwordSubmittingRef.current || loading) return;
     setErrorMessage('');
 
     const idError = validateIdentifier(identifier);
@@ -418,6 +423,7 @@ export function Login() {
       return;
     }
 
+    passwordSubmittingRef.current = true;
     setFieldErrors({ identifier: '', password: '' });
     setLoading(true);
 
@@ -431,18 +437,20 @@ export function Login() {
         setLivenessPassed(false);
         setLivenessFrames([]);
         setLivenessResetKey((k) => k + 1);
+        passwordSubmittingRef.current = false;
+        setLoading(false);
       } else if (res.needsFaceEnrollment) {
         showToast('First-time setup: Enroll your face via live camera to protect your profile.', 'info');
-        navigate('/enroll', { replace: true });
+        navigate('/enroll', { replace: true, flushSync: true });
       } else {
         showToast(`Welcome back, ${res.user.name}!`);
-        navigate(getHomeRouteForRoles(res.user?.roles), { replace: true });
+        navigate(getHomeRouteForRoles(res.user?.roles), { replace: true, flushSync: true });
       }
     } catch (err) {
+      passwordSubmittingRef.current = false;
+      setLoading(false);
       setShakeKey((k) => k + 1);
       setErrorMessage(err.message || 'Login failed. Please check credentials.');
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -568,6 +576,17 @@ export function Login() {
     : pending2FA
       ? 'step-face'
       : 'step-credentials';
+
+  if (isAuthenticated && user) {
+    return (
+      <div className="min-h-screen flex items-center justify-center text-muted">
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-8 h-8 border-2 border-accent border-t-transparent rounded-full animate-spin" />
+          <span className="text-xs font-semibold">Redirecting to your dashboard…</span>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

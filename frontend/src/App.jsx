@@ -43,13 +43,23 @@ function RootRedirect() {
   return <Navigate to={getHomeRouteForRoles(user.roles)} replace />;
 }
 
+function ModuleLoadingScreen() {
+  return (
+    <div className="min-h-screen flex items-center justify-center text-muted">
+      <div className="flex flex-col items-center gap-3">
+        <div className="w-8 h-8 border-2 border-accent border-t-transparent rounded-full animate-spin" />
+        <span className="text-xs font-semibold">Loading dashboard…</span>
+      </div>
+    </div>
+  );
+}
+
 export function App() {
   return (
     <BrowserRouter>
       <ToastProvider>
         <AuthProvider>
           <ThemeProvider>
-            <React.Suspense fallback={<div className="min-h-screen flex items-center justify-center text-muted">Loading HRMS module…</div>}>
             <Routes>
             {/* Public Entry & Onboarding Routes */}
             <Route path="/login" element={<Login />} />
@@ -82,12 +92,14 @@ export function App() {
               />
             )}
 
-            {/* Role-Specific Dashboard Routes */}
+            {/* Role-Specific Dashboard Routes (per-route Suspense prevents Login from staying painted under v7 startTransition) */}
             <Route
               path="/super-admin/*"
               element={
                 <RoleGuard allowedRoles={['SUPER_ADMIN']}>
-                  <SuperAdminModuleRoutes />
+                  <React.Suspense fallback={<ModuleLoadingScreen />}>
+                    <SuperAdminModuleRoutes />
+                  </React.Suspense>
                 </RoleGuard>
               }
             />
@@ -95,7 +107,9 @@ export function App() {
               path="/admin/*"
               element={
                 <RoleGuard allowedRoles={['ADMIN']}>
-                  <AdminModuleRoutes />
+                  <React.Suspense fallback={<ModuleLoadingScreen />}>
+                    <AdminModuleRoutes />
+                  </React.Suspense>
                 </RoleGuard>
               }
             />
@@ -103,7 +117,9 @@ export function App() {
               path="/it-admin/*"
               element={
                 <RoleGuard allowedRoles={['IT_ADMIN']}>
-                  <ItAdminModuleRoutes />
+                  <React.Suspense fallback={<ModuleLoadingScreen />}>
+                    <ItAdminModuleRoutes />
+                  </React.Suspense>
                 </RoleGuard>
               }
             />
@@ -111,7 +127,9 @@ export function App() {
               path="/hr/*"
               element={
                 <RoleGuard allowedRoles={['HR', 'ADMIN']}>
-                  <HrModuleRoutes />
+                  <React.Suspense fallback={<ModuleLoadingScreen />}>
+                    <HrModuleRoutes />
+                  </React.Suspense>
                 </RoleGuard>
               }
             />
@@ -119,7 +137,9 @@ export function App() {
               path="/manager/*"
               element={
                 <RoleGuard allowedRoles={['MANAGER']}>
-                  <ManagerModuleRoutes />
+                  <React.Suspense fallback={<ModuleLoadingScreen />}>
+                    <ManagerModuleRoutes />
+                  </React.Suspense>
                 </RoleGuard>
               }
             />
@@ -127,7 +147,9 @@ export function App() {
               path="/team-lead/*"
               element={
                 <RoleGuard allowedRoles={['TEAM_LEAD']}>
-                  <TeamLeadModuleRoutes />
+                  <React.Suspense fallback={<ModuleLoadingScreen />}>
+                    <TeamLeadModuleRoutes />
+                  </React.Suspense>
                 </RoleGuard>
               }
             />
@@ -135,7 +157,9 @@ export function App() {
               path="/employee/*"
               element={
                 <RoleGuard allowedRoles={['EMPLOYEE']}>
-                  <EmployeeModuleRoutes />
+                  <React.Suspense fallback={<ModuleLoadingScreen />}>
+                    <EmployeeModuleRoutes />
+                  </React.Suspense>
                 </RoleGuard>
               }
             />
@@ -144,7 +168,6 @@ export function App() {
             <Route path="/" element={<RootRedirect />} />
             <Route path="*" element={<RootRedirect />} />
           </Routes>
-          </React.Suspense>
           </ThemeProvider>
         </AuthProvider>
       </ToastProvider>
