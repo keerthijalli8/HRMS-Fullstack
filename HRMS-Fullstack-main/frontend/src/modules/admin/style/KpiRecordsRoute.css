@@ -1,0 +1,79 @@
+.mod-admin .kpi-records-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 12px;
+  padding: 12px 16px;
+  color: var(--ink);
+  background: var(--card-bg);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--card-shadow);
+}
+
+.mod-admin .kpi-records-header span {
+  display: inline-block;
+  margin-bottom: 3px;
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.mod-admin .kpi-records-header h1 {
+  margin: 0 0 3px;
+  color: var(--ink);
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.mod-admin .kpi-records-header p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.mod-admin .kpi-records-route[data-module="employees"] .employees-header,
+.mod-admin .kpi-records-route[data-module="employees"] .employee-details-top,
+.mod-admin .kpi-records-route[data-module="employees"] .employee-workmode-summary,
+.mod-admin .kpi-records-route[data-module="employees"] .employee-overview-heading,
+.mod-admin .kpi-records-route[data-module="employees"] .employee-role-grid,
+.mod-admin .kpi-records-route[data-module="employees"] .employee-summary-card,
+.mod-admin .kpi-records-route[data-module="departments"] .departments-header,
+.mod-admin .kpi-records-route[data-module="departments"] .department-stats,
+.mod-admin .kpi-records-route[data-module="leaves"] .leaves-header,
+.mod-admin .kpi-records-route[data-module="leaves"] .leaves-stats,
+.mod-admin .kpi-records-route[data-module="leaves"] .leaves-calendar-panel,
+.mod-admin .kpi-records-route[data-module="payroll"] .payroll-header,
+.mod-admin .kpi-records-route[data-module="payroll"] .payroll-stats,
+.mod-admin .kpi-records-route[data-module="documents"] .documents-header,
+.mod-admin .kpi-records-route[data-module="documents"] .documents-permission-note,
+.mod-admin .kpi-records-route[data-module="documents"] .documents-stats,
+.mod-admin .kpi-records-route[data-module="support"] > .module-page > :is(.module-page-header, .module-metrics, .support-secondary-grid, .module-grid-2),
+.mod-admin .kpi-records-route[data-module="performance"] > .module-page > :is(.module-page-header, #employee-evaluation, #goals-objectives) {
+  display: none !important;
+}
+
+.mod-admin .kpi-records-route[data-module="performance"] .module-metrics {
+  display: none !important;
+}
+
+.mod-admin .kpi-records-route[data-module="performance"]:not([data-filter^="report:"]) #performance-reports,
+.mod-admin .kpi-records-route[data-module="performance"][data-filter^="report:"] #performance-overview {
+  display: none !important;
+}
+
+.mod-admin .kpi-records-route[data-module="performance"]:not([data-filter^="report:"]) #performance-overview > :not(.performance-card-detail) {
+  display: none !important;
+}
+
+@media (max-width: 650px) {
+  .mod-admin .kpi-records-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

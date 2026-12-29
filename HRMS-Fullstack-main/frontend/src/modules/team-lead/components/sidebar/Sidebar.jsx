@@ -1,0 +1,452 @@
+import React, { useEffect, useRef } from 'react';
+import { NavLink } from 'react-router-dom';
+import { usePermissions } from '../../../../auth/AuthContext.jsx';
+import { BrandLogo } from '../../../../components/BrandLogo.jsx';
+import { DashboardSwitcher } from '../../../../components/DashboardSwitcher.jsx';
+import { X } from 'lucide-react';
+
+import {
+  Clock,
+  Calendar,
+  BarChart3,
+  LayoutDashboard,
+  Users,
+  FolderKanban,
+  CheckSquare,
+  CheckCircle,
+  HelpCircle,
+  FileClock,
+  Video,
+  Megaphone,
+  Wallet,
+  UserRound,
+  CalendarDays,
+  Settings as SettingsIcon
+} from 'lucide-react';
+
+// ============================================================
+// TEAM LEAD NAVIGATION
+// ============================================================
+
+const teamLeadNavItems = [
+  {
+    path: '/team-lead/dashboard',
+    label: 'Dashboard',
+    icon: LayoutDashboard
+  },
+  {
+    path: '/team-lead/team',
+    label: 'My Team',
+    icon: Users
+  },
+  {
+    path: '/team-lead/my-attendance',
+    label: 'My Attendance',
+    icon: Clock
+  },
+  {
+    path: '/team-lead/my-leave',
+    label: 'My Leave',
+    icon: CalendarDays
+  },
+  {
+    path: '/team-lead/my-payslip',
+    label: 'My Payslips',
+    icon: Wallet
+  },
+  {
+    path: '/team-lead/team-attendance',
+    label: 'Team Attendance',
+    icon: Clock
+  },
+  {
+    path: '/team-lead/leave',
+    label: 'Leave Approvals',
+    icon: Calendar
+  },
+  {
+    path: '/team-lead/tasks',
+    label: 'Task Management',
+    icon: CheckSquare
+  },
+  {
+    path: '/team-lead/timesheet-approval',
+    label: 'Timesheet Approval',
+    icon: FileClock
+  },
+  {
+    path: '/team-lead/performance',
+    label: 'Team Performance',
+    icon: BarChart3
+  },
+  {
+    path: '/team-lead/calendar',
+    label: 'Calendar',
+    icon: CalendarDays
+  },
+  {
+    path: '/team-lead/meetings',
+    label: 'Meetings',
+    icon: Video
+  },
+  {
+    path: '/team-lead/announcements',
+    label: 'Announcements',
+    icon: Megaphone
+  },
+  {
+    path: '/team-lead/team-reports',
+    label: 'Team Reports',
+    icon: BarChart3
+  },
+  {
+    path: '/team-lead/projects',
+    label: 'Projects',
+    icon: FolderKanban
+  },
+  {
+    path: '/team-lead/approvals',
+    label: 'Approvals',
+    icon: CheckCircle
+  },
+  {
+    path: '/team-lead/my-space',
+    label: 'My Profile & Documents',
+    icon: UserRound
+  },
+  {
+    path: '/team-lead/settings',
+    label: 'Settings',
+    icon: SettingsIcon
+  }
+];
+
+// ============================================================
+// REFERENCE TYPOGRAPHY
+// ============================================================
+
+const BODY_FONT =
+  "var(--font-primary, 'Inter', Arial, Helvetica, sans-serif)";
+
+const DATA_FONT =
+  "var(--font-primary, 'Inter', Arial, Helvetica, sans-serif)";
+
+const menuTextStyle = {
+  fontFamily: BODY_FONT,
+  fontSize: '14px',
+  fontWeight: 500,
+  lineHeight: '19px',
+  letterSpacing: '0'
+};
+
+const sectionLabelStyle = {
+  fontFamily: BODY_FONT,
+  fontSize: '11px',
+  fontWeight: 700,
+  lineHeight: '16px',
+  letterSpacing: '0.06em'
+};
+
+// ============================================================
+// NAVIGATION ITEM STYLES
+// ============================================================
+
+const menuItemClass = `
+  relative
+  flex
+  w-full
+  min-h-[44px]
+  lg:min-h-0
+  items-center
+  gap-2.5
+  rounded-full
+  border
+  px-[14px]
+  py-[11px]
+  text-left
+  font-body
+  text-navigation
+  font-medium
+  transition-all
+  duration-150
+  focus-visible:outline-none
+  focus-visible:ring-2
+  focus-visible:ring-[#6ee7d080]
+`;
+
+// ============================================================
+// TEAM LEAD SIDEBAR
+// TEAM_LEAD_ONLY_NAVIGATION_V2
+// ============================================================
+
+const TL_ITEM_PERMISSION_MAP = {
+  '/team-lead/dashboard': 'Dashboard',
+  '/team-lead/team': 'Employees',
+  '/team-lead/my-attendance': 'Attendance',
+  '/team-lead/team-attendance': 'Attendance',
+  '/team-lead/leave': 'Leaves',
+  '/team-lead/performance': 'Performance',
+  '/team-lead/team-reports': 'Reports & Audits',
+  '/team-lead/my-leave': 'Leaves',
+  '/team-lead/settings': 'Settings',
+};
+
+export const Sidebar = ({
+  allowedRoles = [],
+  mobileOpen = false,
+  onClose
+}) => {
+  const { canAccessModule } = usePermissions();
+  const closeBtnRef = useRef(null);
+
+  useEffect(() => {
+    if (mobileOpen) {
+      closeBtnRef.current?.focus();
+    }
+  }, [mobileOpen]);
+
+  const authorizedRoles =
+    Array.isArray(allowedRoles)
+      ? allowedRoles
+      : [];
+
+  const isAuthorizedRole =
+    authorizedRoles.includes('team-lead');
+
+  const navItems =
+    isAuthorizedRole
+      ? teamLeadNavItems.filter((item) => {
+          const mod = TL_ITEM_PERMISSION_MAP[item.path];
+          return !mod || canAccessModule(mod);
+        })
+      : [];
+
+  // ==========================================================
+  // SIDEBAR UI
+  // ==========================================================
+
+  const renderSidebarBody = (isMobileDrawer = false) => (
+    <>
+      {/* COMPANY LOGO */}
+      <div className={`shrink-0 px-3 lg:px-4 pt-3 pb-2 ${isMobileDrawer ? 'flex items-center justify-between gap-2 border-b border-line/40' : ''}`}>
+        <div className="min-w-0 flex flex-col items-center lg:items-start">
+          <BrandLogo
+            className={`${isMobileDrawer ? 'block w-[165px] h-[38px]' : 'hidden lg:block w-[var(--brand-logo-w,198px)] h-[var(--brand-logo-h,44px)]'} max-w-full object-contain select-none`}
+          />
+          {!isMobileDrawer && (
+            <div
+              className="flex lg:hidden w-10 h-10 rounded-xl bg-accent/15 border border-accent/40 items-center justify-center font-display font-bold text-accent text-sm"
+              title="Technomold Team Lead Portal"
+            >
+              TM
+            </div>
+          )}
+        </div>
+
+        {isMobileDrawer && (
+          <button
+            ref={closeBtnRef}
+            type="button"
+            onClick={() => onClose?.()}
+            aria-label="Close navigation menu"
+            className="w-11 h-11 rounded-xl bg-surface2 border border-line flex items-center justify-center text-muted hover:text-ink transition-colors shrink-0"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        )}
+      </div>
+
+      {/* SIDEBAR SEPARATOR */}
+      {!isMobileDrawer && (
+        <div
+          className="mx-3 lg:mx-4 shrink-0"
+          style={{ borderTop: '1px solid var(--line)' }}
+        />
+      )}
+
+      {/* MAIN NAVIGATION */}
+      <nav
+        aria-label={isMobileDrawer ? 'Team Lead mobile navigation' : 'Team Lead navigation'}
+        className="
+          flex-1
+          min-h-0
+          overflow-y-auto
+          overscroll-contain
+          px-2 lg:px-3
+          pt-3 lg:pt-4
+          pb-4
+          font-body
+        "
+      >
+        {/* TEAM LEAD NAVIGATION ITEMS */}
+        <div className="space-y-1">
+          {navItems.map(item => {
+            const Icon = item.icon;
+
+            return (
+              <NavLink
+                key={item.path}
+                to={item.path}
+                end
+                title={item.label}
+                aria-label={item.label}
+                onClick={() => onClose?.()}
+                className={({ isActive }) => `
+                  ${menuItemClass}
+                  ${!isMobileDrawer ? 'md:justify-center lg:justify-start md:px-2 lg:px-[14px]' : ''}
+                  ${
+                    isActive
+                      ? 'bg-surface2 text-ink border-line shadow-sm'
+                      : 'bg-transparent text-muted hover:text-ink hover:bg-surface2/60 border-transparent'}
+                `}
+                style={menuTextStyle}
+              >
+                {() => (
+                  <>
+                    <Icon
+                      size={16}
+                      strokeWidth={1.8}
+                      className="shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span
+                      className={`min-w-0 font-body text-navigation leading-snug ${!isMobileDrawer ? 'md:hidden lg:inline' : ''}`}
+                      style={menuTextStyle}
+                    >
+                      {item.label}
+                    </span>
+                  </>
+                )}
+              </NavLink>
+            );
+          })}
+        </div>
+
+        {/* HELP AND SUPPORT */}
+        {isAuthorizedRole && (
+          <div className="mt-2">
+            <div
+              className="mx-2 mb-3"
+              style={{ borderTop: '1px solid var(--line)' }}
+            />
+            <div className={`px-3 pb-2 ${!isMobileDrawer ? 'hidden lg:block' : ''}`}>
+              <span
+                className="font-body text-[11px] font-semibold uppercase tracking-wider text-muted"
+                style={sectionLabelStyle}
+              >
+                Support
+              </span>
+            </div>
+
+            <NavLink
+              to="/team-lead/support"
+              title="Help & Support"
+              aria-label="Help & Support"
+              onClick={() => onClose?.()}
+              className={({ isActive }) => `
+                ${menuItemClass}
+                ${!isMobileDrawer ? 'md:justify-center lg:justify-start md:px-2 lg:px-[14px]' : ''}
+                ${isActive
+                  ? 'bg-surface2 text-ink border-line shadow-sm'
+                  : 'bg-transparent text-muted hover:text-ink hover:bg-surface2/60 border-transparent'}
+              `}
+              style={menuTextStyle}
+            >
+              <HelpCircle
+                size={16}
+                strokeWidth={1.8}
+                className="shrink-0"
+                aria-hidden="true"
+              />
+              <span
+                className={`font-body text-navigation font-normal ${!isMobileDrawer ? 'md:hidden lg:inline' : ''}`}
+                style={menuTextStyle}
+              >
+                Help &amp; Support
+              </span>
+            </NavLink>
+          </div>
+        )}
+
+        {/* UNAUTHORIZED ACCESS */}
+        {!isAuthorizedRole && (
+          <div
+            className="rounded-xl border p-4 font-body text-bad"
+            style={{
+              fontFamily: BODY_FONT,
+              fontSize: '14px',
+              fontWeight: 400,
+              lineHeight: '22px',
+              backgroundColor: 'rgba(253,164,175,0.10)',
+              borderColor: 'rgba(253,164,175,0.20)'
+            }}
+          >
+            You do not have permission to access the Team Lead portal.
+          </div>
+        )}
+      </nav>
+
+      {isMobileDrawer && (
+        <div className="sm:hidden px-3 py-3 border-t border-line/40 shrink-0">
+          <DashboardSwitcher />
+        </div>
+      )}
+    </>
+  );
+
+  return (
+    <>
+      <aside
+        className="
+          hidden
+          md:flex
+          md:w-[72px]
+          lg:w-[var(--rail,236px)]
+          md:shrink-0
+          flex-col
+          h-[100dvh]
+          sticky
+          top-0
+          border-r
+          z-40
+          select-none
+          font-body
+        "
+        style={{
+          fontFamily: BODY_FONT,
+          backgroundColor: 'transparent',
+          borderColor: 'var(--line)'
+        }}
+      >
+        {renderSidebarBody(false)}
+      </aside>
+
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 md:hidden flex" role="presentation">
+          <div
+            className="fixed inset-0 bg-black/65 backdrop-blur-sm"
+            onClick={() => onClose?.()}
+            aria-hidden="true"
+          />
+
+          <aside
+            id="tl-mobile-nav-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Mobile Navigation"
+            style={{
+              fontFamily: BODY_FONT,
+              backgroundColor: 'var(--drawer-bg, #071b26)',
+              borderColor: 'var(--line)'
+            }}
+            className="relative z-10 w-[80%] max-w-[320px] h-[100dvh] flex flex-col border-r shadow-2xl overflow-hidden text-ink select-none"
+          >
+            {renderSidebarBody(true)}
+          </aside>
+        </div>
+      )}
+    </>
+  );
+};
+
+export default Sidebar;

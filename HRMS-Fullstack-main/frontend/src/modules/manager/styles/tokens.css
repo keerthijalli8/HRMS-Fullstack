@@ -1,0 +1,56 @@
+.mod-manager,
+:root[data-theme="light"] .mod-manager,
+html.light .mod-manager {
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --surface2: #f8fafc;
+  --card-bg: #ffffff;
+  --drawer-bg: #ffffff;
+  --input-bg: #ffffff;
+  --ink: #0f172a;
+  --muted: #64748b;
+  --line: #e2e8f0;
+
+  --accent: #0f766e;
+  --accent-soft: #f0fdfa;
+  --accent-border: #b7e4d7;
+  --on-accent: #ffffff;
+
+  --accent2: #0f766e;
+  --good: #059669;
+  --warn: #d97706;
+  --bad: #dc2626;
+  --info: #0284c7;
+
+  color-scheme: light;
+
+  --font-display: var(--font-primary);
+  --font-body: var(--font-primary);
+  --font-data: var(--font-primary);
+
+  --radius: 12px;
+  --pad: 18px;
+  --gap: 16px;
+  --rail: 236px;
+  --h-weight: 700;
+  --card-border: 1px solid #e2e8f0;
+  --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --blur: none;
+}
+
+.mod-manager[data-accent="mint"],
+.mod-manager[data-accent="teal"] {
+  --accent: #0f766e;
+  --on-accent: #ffffff;
+}
+
+.mod-manager[data-accent="amber"],
+.mod-manager[data-accent="orange"] {
+  --accent: #ea580c;
+  --on-accent: #ffffff;
+}
+
+.mod-manager[data-density="compact"] {
+  --pad: 12px;
+  --gap: 10px;
+}
