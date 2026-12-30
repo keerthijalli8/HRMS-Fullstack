@@ -41,6 +41,7 @@ const NAV_GROUPS = [
       { id: 'holidays', label: 'Company Calendar', route: '/manager/holidays', icon: CalendarDays },
       { id: 'team', label: 'Teams', route: '/manager/team', icon: Users },
       { id: 'shifts', label: 'Shifts', route: '/manager/shifts', icon: CalendarDays },
+      { id: 'payroll', label: 'Payroll Approvals', route: '/manager/payroll', icon: Receipt },
     ],
   },
   {

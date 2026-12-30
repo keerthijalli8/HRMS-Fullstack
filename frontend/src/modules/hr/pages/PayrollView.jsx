@@ -47,6 +47,7 @@ const DEFAULT_CYCLE = "November 2026";
 const CYCLE_STATUSES = {
   DRAFT: "Draft",
   CALCULATED: "Calculated",
+  PENDING_APPROVAL: "Pending Approval",
   LOCKED: "Locked",
   PAID: "Paid"
 };
@@ -288,22 +289,25 @@ const MONTHS = [
 // ============================================================
 
 const CARD =
-  "hr-surface-elevated rounded-2xl min-w-0";
+  "hr-surface-elevated rounded-2xl w-full min-w-0";
 
 const INPUT =
-  "hr-input w-full min-h-[40px] rounded-xl px-3.5 py-2 text-sm focus:outline-none transition disabled:opacity-60";
+  "hr-input w-full h-9 rounded-xl px-3 py-1.5 text-xs focus:outline-none transition disabled:opacity-60";
 
 const PRIMARY =
-  "inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-accent text-on-accent text-xs font-semibold shadow-sm hover:brightness-105 active:scale-[0.99] transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap";
+  "inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-xl bg-accent text-on-accent text-xs font-semibold shadow-sm hover:brightness-105 active:scale-[0.99] transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0";
 
 const SECONDARY =
-  "hr-surface-soft inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-ink text-xs font-medium hover:text-accent hover:brightness-95 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap";
+  "hr-surface-soft inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-xl text-ink text-xs font-medium hover:text-accent hover:brightness-95 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0";
+
+const ROW_BTN =
+  "hr-surface-soft inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-lg text-ink text-[11px] font-semibold hover:text-accent hover:brightness-95 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0";
 
 const TABLE_HEAD =
-  "hr-surface-soft text-muted uppercase text-[11px] font-semibold tracking-wider";
+  "hr-surface-soft text-muted uppercase text-[10.5px] font-semibold tracking-wider";
 
-const TH = "px-5 py-3.5 whitespace-nowrap";
-const TD = "px-5 py-4";
+const TH = "px-3.5 py-3 whitespace-nowrap align-middle";
+const TD = "px-3.5 py-3 align-middle";
 const ROW = "hover:bg-surface2 transition-colors";
 
 
@@ -374,6 +378,26 @@ function uniqueOptions(values) {
 function cycleSortValue(cycle) {
   const [month, year] = safeStr(cycle).split(" ");
   return Number(year) * 12 + MONTHS.indexOf(month);
+}
+
+function cycleDateBounds(cycle) {
+  const [monthName, yearStr] = safeStr(cycle).trim().split(/\s+/);
+  const monthIdx = MONTHS.findIndex((m) => m.toLowerCase() === safeStr(monthName).toLowerCase());
+  const year = Number(yearStr);
+  if (monthIdx < 0 || !Number.isFinite(year) || year < 1900) return null;
+  const mm = String(monthIdx + 1).padStart(2, "0");
+  const lastDay = new Date(year, monthIdx + 1, 0).getDate();
+  return { start: `${year}-${mm}-01`, end: `${year}-${mm}-${String(lastDay).padStart(2, "0")}` };
+}
+
+function isStructureEffectiveForCycle(row, cycle) {
+  const bounds = cycleDateBounds(cycle);
+  if (!bounds) return true;
+  const effFrom = safeStr(row?.effectiveFrom).trim().slice(0, 10);
+  const effTo = safeStr(row?.effectiveTo).trim().slice(0, 10);
+  if (effFrom && effFrom > bounds.end) return false;
+  if (effTo && effTo < bounds.start) return false;
+  return true;
 }
 
 function cycleCode(cycle) {
@@ -1046,6 +1070,38 @@ function SearchField({ value, onChange, placeholder }) {
   );
 }
 
+function parseCycleLabel(cycle, fallback = DEFAULT_CYCLE) {
+  const parts = safeStr(cycle || fallback).trim().split(/\s+/);
+  const monthIdx = MONTHS.findIndex(
+    (m) => m.toLowerCase() === safeStr(parts[0]).toLowerCase()
+  );
+  const yearNum = Number(parts[1]);
+  if (monthIdx >= 0 && Number.isInteger(yearNum) && yearNum >= 2000 && yearNum <= 2100) {
+    return { month: MONTHS[monthIdx], monthIdx, year: yearNum };
+  }
+  const fbParts = safeStr(fallback).trim().split(/\s+/);
+  const fbMonthIdx = Math.max(0, MONTHS.indexOf(fbParts[0]));
+  const fbYear = Number(fbParts[1]) || new Date().getFullYear();
+  return { month: MONTHS[fbMonthIdx], monthIdx: fbMonthIdx, year: fbYear };
+}
+
+function MonthYearPicker({ value, onChange, options = [], label = "Payroll Period" }) {
+  return (
+    <select
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      aria-label={label}
+      className="hr-input h-9 w-[175px] shrink-0 rounded-xl px-3 py-1.5 text-xs font-medium focus:outline-none transition disabled:opacity-60 cursor-pointer"
+    >
+      {options.map((period) => (
+        <option key={period} value={period}>
+          {period}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 function FilterSelect({ value, onChange, options, label, allLabel }) {
   return (
     <label className="flex flex-col gap-1 min-w-0">
@@ -1335,9 +1391,66 @@ export const PayrollView = ({
     return saved;
   });
 
+  const [backendRuns, setBackendRuns] = useState([]);
+
   const [cycleStatuses, setCycleStatuses] = useState(() =>
     readStorage(CYCLE_STATUS_KEY, {})
   );
+
+  const refreshBackendRuns = useCallback(async () => {
+    const token = getStoredToken();
+    if (!token || token.startsWith("hrms-test-only:")) return;
+    try {
+      const runsRes = await apiClient.get("/v1/payroll/runs");
+      const list = Array.isArray(runsRes?.data) ? runsRes.data : [];
+      setBackendRuns(list);
+      if (list.length) {
+        setCycleStatuses((prev) => {
+          const next = { ...prev };
+          for (const r of list) {
+            if (r.payPeriod && r.status) {
+              next[r.payPeriod] = r.status;
+            }
+          }
+          return next;
+        });
+      }
+    } catch {}
+  }, []);
+
+  const handleHrDeposit = async (runItem) => {
+    if (!runItem?.id) return;
+    if (!window.confirm(`Initiate deposit for ${runItem.payPeriod} (${runItem.id})? Status will move to Processing until bank payment is confirmed.`)) return;
+    try {
+      const res = await apiClient.post(`/v1/payroll/runs/${encodeURIComponent(runItem.id)}/deposit`, {});
+      onTriggerToast?.(res?.data?.message || `Deposit initiated for ${runItem.id} (Processing — not marked Paid).`);
+      await refreshBackendRuns();
+    } catch (err) {
+      const detail = err?.response?.data?.detail || err?.data?.detail || err?.message || "Unable to initiate deposit.";
+      onTriggerToast?.(`Deposit failed: ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
+    }
+  };
+
+  const handleHrConfirmPayment = async (runItem) => {
+    if (!runItem?.id) return;
+    const ref = window.prompt(`Enter verified bank transaction reference for ${runItem.payPeriod} (${runItem.id}):`);
+    if (!ref || ref.trim().length < 3) {
+      onTriggerToast?.("A valid bank transaction reference (at least 3 characters) is required.");
+      return;
+    }
+    const method = window.prompt("Payment method:", "Bank Transfer") || "Bank Transfer";
+    try {
+      await apiClient.post(`/v1/payroll/runs/${encodeURIComponent(runItem.id)}/confirm-payment`, {
+        paymentReference: ref.trim(),
+        paymentMethod: method.trim(),
+      });
+      onTriggerToast?.(`Payment confirmed for ${runItem.id}. Status is now Paid.`);
+      await refreshBackendRuns();
+    } catch (err) {
+      const detail = err?.response?.data?.detail || err?.data?.detail || err?.message || "Unable to confirm payment.";
+      onTriggerToast?.(`Payment confirmation failed: ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
+    }
+  };
 
   useEffect(() => {
     const token = getStoredToken();
@@ -1351,10 +1464,11 @@ export const PayrollView = ({
       const runs = Array.isArray(runsRes?.data) ? runsRes.data : [];
       const slips = Array.isArray(slipsRes?.data) ? slipsRes.data : [];
       if (runs.length) {
+        setBackendRuns(runs);
         setCycleStatuses((prev) => {
           const next = { ...prev };
           for (const r of runs) {
-            if (r.payPeriod && r.status && !next[r.payPeriod]) {
+            if (r.payPeriod && r.status) {
               next[r.payPeriod] = r.status;
             }
           }
@@ -1433,6 +1547,109 @@ export const PayrollView = ({
     writeStorage(BONUS_STORAGE_KEY, customBonuses);
   }, [customBonuses]);
 
+  const [liveDirectoryEmployees, setLiveDirectoryEmployees] = useState([]);
+  const [backendSalaryEmployees, setBackendSalaryEmployees] = useState([]);
+
+  useEffect(() => {
+    const token = getStoredToken();
+    if (!token || token.startsWith("hrms-test-only:")) return;
+
+    let cancelled = false;
+    Promise.all([
+      apiClient.get("/v1/employees").catch(() => null),
+      apiClient.get("/v1/payroll/salary-structures").catch(() => null)
+    ])
+      .then(([empRes, ssRes]) => {
+        if (cancelled) return;
+        const empList = Array.isArray(empRes?.data) ? empRes.data : Array.isArray(empRes) ? empRes : [];
+        if (empList.length) {
+          setLiveDirectoryEmployees(
+            empList
+              .filter((e) => e && e.id && String(e.role || "").trim().toUpperCase() !== "SUPER_ADMIN")
+              .map((e) => ({
+                id: safeStr(e.id).trim(),
+                name: e.name || e.id,
+                email: e.workEmail || e.work_email || e.email || "",
+                dept: e.department || "",
+                department: e.department || "",
+                role: e.designation || e.role || "EMPLOYEE",
+                location: e.location || e.workLocation || "Hyderabad",
+                experience: num(e.experience ?? 0),
+                isConfirmed: false,
+                fromBackend: true
+              }))
+          );
+        }
+
+        const list = Array.isArray(ssRes?.data) ? ssRes.data : Array.isArray(ssRes) ? ssRes : [];
+        if (!list.length) return;
+        const byEmp = {};
+        list.forEach((s) => {
+          const eid = safeStr(s.employeeId || s.employee_id).trim();
+          if (!eid) return;
+          const existing = byEmp[eid];
+          const sActive = String(s.status || "").trim().toLowerCase() === "active";
+          const exActive = existing && String(existing.status || "").trim().toLowerCase() === "active";
+          if (!existing || (sActive && !exActive)) {
+            byEmp[eid] = s;
+          }
+        });
+        setBackendSalaryEmployees(
+          Object.entries(byEmp).map(([eid, s]) => ({
+            id: eid,
+            name: s.employeeName || eid,
+            email: "",
+            dept: s.department || "",
+            department: s.department || "",
+            role: s.grade || "EMPLOYEE",
+            location: s.location || "Hyderabad",
+            experience: 0,
+            isConfirmed: String(s.status || "").trim().toLowerCase() === "active",
+            fromBackend: true
+          }))
+        );
+        setEmployeeMatrices((prev) => {
+          const next = { ...prev };
+          Object.entries(byEmp).forEach(([eid, s]) => {
+            const prevEntry = next[eid] || {};
+            const statusStr = safeStr(s.status).trim();
+            next[eid] = {
+              ...prevEntry,
+              id: eid,
+              empId: eid,
+              salaryStructureId: s.id,
+              name: s.employeeName || prevEntry.name || eid,
+              department: s.department || prevEntry.department || "",
+              location: s.location || prevEntry.location || "Hyderabad",
+              grade: s.grade || prevEntry.grade || "L1",
+              annualCTC: num(s.annualCtc ?? s.annual_ctc ?? prevEntry.annualCTC),
+              basic: num(s.basicSalary ?? s.basic_salary ?? prevEntry.basic),
+              hra: num(s.hra ?? prevEntry.hra),
+              specialAllowance: num(s.specialAllowance ?? s.special_allowance ?? prevEntry.specialAllowance),
+              conveyance: num(s.conveyanceAllowance ?? s.conveyance_allowance ?? prevEntry.conveyance),
+              employeePF: num(s.employeePf ?? s.employee_pf ?? prevEntry.employeePF),
+              employerPF: num(s.employerPf ?? s.employer_pf ?? prevEntry.employerPF),
+              gratuity: num(s.gratuity ?? prevEntry.gratuity),
+              insurance: num(s.insurance ?? prevEntry.insurance),
+              ptApplicable: s.ptApplicable ?? s.pt_applicable ?? prevEntry.ptApplicable ?? true,
+              pfApplicable: s.pfApplicable ?? s.pf_applicable ?? prevEntry.pfApplicable ?? true,
+              pfOnActual: s.pfOnActual ?? s.pf_on_actual ?? prevEntry.pfOnActual ?? false,
+              effectiveFrom: s.effectiveFrom || s.effective_from || "",
+              effectiveTo: s.effectiveTo || s.effective_to || "",
+              status: statusStr,
+              isConfirmed: statusStr.toLowerCase() === "active"
+            };
+          });
+          return next;
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId]);
+
   useEffect(() => {
     setActiveSelection(getSavedBenefitsSelection(companyId));
 
@@ -1479,13 +1696,22 @@ export const PayrollView = ({
   // ============================================================
 
   const availableCycles = useMemo(() => {
+    const nowYear = new Date().getFullYear();
+    const minYear = nowYear - 2;
+    const maxYear = nowYear + 1;
+    const generated = [];
+    for (let yr = maxYear; yr >= minYear; yr -= 1) {
+      for (let m = MONTHS.length - 1; m >= 0; m -= 1) {
+        generated.push(`${MONTHS[m]} ${yr}`);
+      }
+    }
     return [...new Set([
-      "November 2026",
-      "October 2026",
-      "September 2026",
+      ...generated,
+      selectedCycle,
+      DEFAULT_CYCLE,
       ...Object.keys(runSnapshots)
-    ])].sort((a, b) => cycleSortValue(b) - cycleSortValue(a));
-  }, [runSnapshots]);
+    ].filter(Boolean))].sort((a, b) => cycleSortValue(b) - cycleSortValue(a));
+  }, [runSnapshots, selectedCycle]);
 
   const currentCycleStatus =
     cycleStatuses[selectedCycle] ||
@@ -1498,31 +1724,48 @@ export const PayrollView = ({
     currentCycleStatus === CYCLE_STATUSES.PAID;
 
   const isPaidCycle = currentCycleStatus === CYCLE_STATUSES.PAID;
+  const isPendingApprovalCycle = currentCycleStatus === CYCLE_STATUSES.PENDING_APPROVAL;
 
   const mask = (value) =>
     salaryUnlocked ? formatCurrency(num(value)) : "₹ ••••••";
 
   const allEmployeesList = useMemo(() => {
+    const token = getStoredToken();
+    const isRealBackend = Boolean(token && !token.startsWith("hrms-test-only:"));
+    const baseEmployees = isRealBackend ? liveDirectoryEmployees : employeeData;
+
+    const existingIds = new Set(baseEmployees.map((e) => safeStr(e.id).trim()).filter(Boolean));
     const existingEmails = new Set(
-      employeeData.map((employee) => normalize(employee.email)).filter(Boolean)
+      baseEmployees.map((employee) => normalize(employee.email)).filter(Boolean)
     );
 
-    const newEmployees = onboardingStructures
-      .filter((item) => !existingEmails.has(normalize(item.email)))
-      .map((item) => ({
-        id: item.empId || `ONB-${item.id}`,
-        name: item.name,
-        email: item.email,
-        dept: item.department,
-        role: item.role,
-        location: item.location,
-        experience: item.experience,
-        isOnboarding: true,
-        isConfirmed: item.isConfirmed
-      }));
+    const backendMissing = backendSalaryEmployees.filter(
+      (b) => !existingIds.has(safeStr(b.id).trim())
+    );
+    backendMissing.forEach((b) => existingIds.add(safeStr(b.id).trim()));
 
-    return [...newEmployees, ...employeeData];
-  }, [onboardingStructures]);
+    const newEmployees = isRealBackend
+      ? []
+      : onboardingStructures
+          .filter(
+            (item) =>
+              !existingEmails.has(normalize(item.email)) &&
+              !existingIds.has(safeStr(item.empId || item.id).trim())
+          )
+          .map((item) => ({
+            id: item.empId || `ONB-${item.id}`,
+            name: item.name,
+            email: item.email,
+            dept: item.department,
+            role: item.role,
+            location: item.location,
+            experience: item.experience,
+            isOnboarding: true,
+            isConfirmed: item.isConfirmed
+          }));
+
+    return [...baseEmployees, ...backendMissing, ...newEmployees];
+  }, [onboardingStructures, liveDirectoryEmployees, backendSalaryEmployees]);
 
 
   // ============================================================
@@ -1649,6 +1892,14 @@ export const PayrollView = ({
     return allEmployeesList.map(getComputedPayroll);
   }, [allEmployeesList, getComputedPayroll]);
 
+  const confirmedStructureRows = useMemo(
+    () =>
+      structureRows.filter(
+        (row) => row.isConfirmed && isStructureEffectiveForCycle(row, selectedCycle)
+      ),
+    [structureRows, selectedCycle]
+  );
+
   const lockedCount = structureRows.filter((row) => row.isConfirmed).length;
   const pendingCount = structureRows.length - lockedCount;
 
@@ -1656,8 +1907,8 @@ export const PayrollView = ({
     if (runSnapshots[selectedCycle]) {
       return Object.values(runSnapshots[selectedCycle] || {});
     }
-    return structureRows;
-  }, [runSnapshots, selectedCycle, structureRows]);
+    return confirmedStructureRows;
+  }, [runSnapshots, selectedCycle, confirmedStructureRows]);
 
   const generateEmployee = payrollRows.find(
     (row) => safeStr(row.id) === generateEmployeeId
@@ -1670,7 +1921,15 @@ export const PayrollView = ({
   ).length;
 
   const runHistory = useMemo(() => {
-    return availableCycles.map((cycle) => {
+    const historyCycles = [...new Set([
+      selectedCycle,
+      DEFAULT_CYCLE,
+      "October 2026",
+      "September 2026",
+      ...Object.keys(runSnapshots)
+    ].filter(Boolean))].sort((a, b) => cycleSortValue(b) - cycleSortValue(a));
+
+    return historyCycles.map((cycle) => {
       const snapshot = runSnapshots[cycle];
       const status =
         cycleStatuses[cycle] ||
@@ -1681,7 +1940,7 @@ export const PayrollView = ({
       const rows = snapshot
         ? Object.values(snapshot)
         : cycle === selectedCycle
-        ? structureRows
+        ? confirmedStructureRows
         : [];
 
       return {
@@ -1694,7 +1953,7 @@ export const PayrollView = ({
         hasTotals: Boolean(snapshot) || cycle === selectedCycle
       };
     });
-  }, [availableCycles, runSnapshots, cycleStatuses, selectedCycle, structureRows]);
+  }, [availableCycles, runSnapshots, cycleStatuses, selectedCycle, confirmedStructureRows]);
 
   const filteredHistory = runHistory.filter((row) => {
     if (historyStatus === "completed") return row.completed;
@@ -2007,15 +2266,130 @@ export const PayrollView = ({
     setIsConfirmStructureModalOpen(true);
   };
 
-  const handleFinalConfirmStructure = () => {
+  const handleFinalConfirmStructure = async () => {
     const trimmedName = safeStr(structureForm.name).trim();
     const trimmedEmail = safeStr(structureForm.email).trim();
     const recordId = editingTargetId || `ONB-${Date.now()}`;
+    const existingStructId = employeeMatrices[recordId]?.salaryStructureId;
+
+    const token = getStoredToken();
+    let persistedStruct = null;
+    if (token && !token.startsWith("hrms-test-only:") && editingTargetId && !String(editingTargetId).startsWith("ONB-")) {
+      try {
+        const bounds = cycleDateBounds(selectedCycle);
+        const effFrom = employeeMatrices[recordId]?.effectiveFrom || bounds?.start || new Date().toISOString().slice(0, 10);
+
+        // Fetch authoritative existing structures for this employee from PostgreSQL
+        const ssListRes = await apiClient.get("/v1/payroll/salary-structures");
+        const allSs = Array.isArray(ssListRes?.data)
+          ? ssListRes.data
+          : Array.isArray(ssListRes)
+            ? ssListRes
+            : [];
+        const empStructs = allSs.filter(
+          (s) => safeStr(s.employeeId || s.employee_id).trim() === safeStr(recordId).trim()
+        );
+        const activeStructs = empStructs.filter(
+          (s) => safeStr(s.status).trim().toLowerCase() === "active"
+        );
+        const draftStruct = empStructs.find(
+          (s) =>
+            (existingStructId && s.id === existingStructId) ||
+            safeStr(s.status).trim().toLowerCase() === "draft"
+        );
+
+        const targetActive = activeStructs.find((s) => existingStructId && s.id === existingStructId);
+        const anyActive = targetActive || activeStructs[0];
+
+        if (anyActive) {
+          const existingCtc = num(anyActive.annualCtc ?? anyActive.annual_ctc);
+          const submittedCtc = num(structureForm.annualCTC);
+          const isSameAmount = Math.abs(existingCtc - submittedCtc) < 0.01;
+          const actFrom = safeStr(anyActive.effectiveFrom || anyActive.effective_from).trim().slice(0, 10);
+          const actTo = safeStr(anyActive.effectiveTo || anyActive.effective_to).trim().slice(0, 10);
+
+          if (targetActive || isSameAmount) {
+            // Sync authoritative Active structure into local state without creating a duplicate or overwriting
+            const synced = {
+              ...structureForm,
+              id: recordId,
+              empId: recordId,
+              salaryStructureId: anyActive.id,
+              effectiveFrom: actFrom,
+              effectiveTo: actTo,
+              annualCTC: existingCtc,
+              status: "Active",
+              name: trimmedName,
+              email: trimmedEmail,
+              isConfirmed: true,
+              assignedAt: anyActive.updatedAt || anyActive.createdAt || new Date().toISOString(),
+              onboardingStatus: "Salary Structure Confirmed & Locked"
+            };
+            setEmployeeMatrices((prev) => ({ ...prev, [recordId]: synced }));
+            onTriggerToast?.("This salary structure is already confirmed and active.");
+            setIsConfirmStructureModalOpen(false);
+            return;
+          }
+
+          // Check if the new revision overlaps the existing Active structure
+          const overlaps =
+            (!actTo || actTo >= effFrom) && (!actFrom || actFrom <= effFrom);
+          if (overlaps) {
+            onTriggerToast?.(
+              `Existing active structure (${anyActive.id}: ${actFrom} to ${actTo || "open"}) overlaps ${effFrom}. Please close the previous structure's effective date before confirming a revision.`
+            );
+            setIsConfirmStructureModalOpen(false);
+            return;
+          }
+
+          // Non-overlapping future revision: create new Active structure while preserving history
+          const revRes = await apiClient.post("/v1/payroll/salary-structures", {
+            employeeId: recordId,
+            annualCtc: submittedCtc,
+            effectiveFrom: effFrom,
+            department: structureForm.department || undefined,
+            location: structureForm.location || undefined,
+            grade: structureForm.grade || undefined,
+            pfApplicable: structureForm.pfApplicable ?? true,
+            ptApplicable: structureForm.ptApplicable ?? true,
+            pfOnActual: structureForm.pfOnActual ?? false
+          });
+          persistedStruct = revRes?.data || revRes;
+        } else if (draftStruct) {
+          const patchRes = await apiClient.patch(`/v1/payroll/salary-structures/${draftStruct.id}/status`, {
+            status: "Active"
+          });
+          persistedStruct = patchRes?.data || patchRes;
+        } else {
+          const createRes = await apiClient.post("/v1/payroll/salary-structures", {
+            employeeId: recordId,
+            annualCtc: num(structureForm.annualCTC),
+            effectiveFrom: effFrom,
+            department: structureForm.department || undefined,
+            location: structureForm.location || undefined,
+            grade: structureForm.grade || undefined,
+            pfApplicable: structureForm.pfApplicable ?? true,
+            ptApplicable: structureForm.ptApplicable ?? true,
+            pfOnActual: structureForm.pfOnActual ?? false
+          });
+          persistedStruct = createRes?.data || createRes;
+        }
+      } catch (err) {
+        const detail = err?.response?.data?.detail || err?.data?.detail || err?.message || "Unable to confirm salary structure.";
+        onTriggerToast?.(`Salary structure confirmation failed: ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
+        setIsConfirmStructureModalOpen(false);
+        return;
+      }
+    }
 
     const payload = {
       ...structureForm,
       id: recordId,
       empId: recordId,
+      salaryStructureId: persistedStruct?.id || existingStructId || undefined,
+      effectiveFrom: persistedStruct?.effectiveFrom || employeeMatrices[recordId]?.effectiveFrom || "",
+      effectiveTo: persistedStruct?.effectiveTo || employeeMatrices[recordId]?.effectiveTo || "",
+      status: persistedStruct?.status || "Active",
       name: trimmedName,
       email: trimmedEmail,
       isConfirmed: true,
@@ -2108,59 +2482,93 @@ export const PayrollView = ({
     onTriggerToast?.(`Payroll for ${selectedCycle} locked successfully.`);
   };
 
-  // HR direct confirm & deposit without waiting for Admin
+  // Submit existing calculated payroll run to Pending Approval (never mark Paid from HR)
   const handleHrConfirmAndDeposit = async () => {
     if (!requireSalaryAccess() || !payrollRows.length) return;
 
-    const snapshot = { ...(runSnapshots[selectedCycle] || {}) };
-    if (!Object.keys(snapshot).length) {
-      payrollRows.forEach((employee) => {
-        snapshot[employee.id] = { ...employee };
-      });
-    }
-
-    setRunSnapshots((prev) => ({
-      ...prev,
-      [selectedCycle]: snapshot
-    }));
-    setCycleStatuses((prev) => ({
-      ...prev,
-      [selectedCycle]: CYCLE_STATUSES.PAID
-    }));
-    setLockConfirmation(false);
-
     const token = getStoredToken();
-    if (token && !token.startsWith("hrms-test-only:")) {
-      try {
-        const rows = Object.values(snapshot);
-        const totalGross = rows.reduce((s, r) => s + num(r.grossSalary), 0);
-        const totalDed = rows.reduce(
-          (s, r) => s + num(r.totalDeductions || r.deductions),
-          0
-        );
-        const totalNet = rows.reduce(
-          (s, r) => s + num(r.netSalary || r.netPayable),
-          0
-        );
-
-        await apiClient.post("/v1/payroll/runs", {
-          payPeriod: selectedCycle,
-          status: CYCLE_STATUSES.PAID,
-          employeeCount: rows.length,
-          totalGross,
-          totalDeductions: totalDed,
-          totalNet,
-          depositedBy: currentUser?.name || "HR",
-          depositedAt: new Date().toISOString()
-        });
-      } catch (err) {
-        console.warn("HR payroll deposit sync warning:", err);
-      }
+    if (!token || token.startsWith("hrms-test-only:")) {
+      onTriggerToast?.("Authenticated backend session required to submit payroll for approval.");
+      return;
     }
 
-    onTriggerToast?.(
-      `${selectedCycle} salaries confirmed and deposited by HR (${formatCurrency(totals.net)}).`
-    );
+    const extractError = (err) => {
+      const detail = err?.response?.data?.detail || err?.data?.detail;
+      if (typeof detail === "string" && detail.trim()) return detail.trim();
+      if (detail && typeof detail === "object" && detail.message) return String(detail.message);
+      if (err?.message) return String(err.message);
+      return "Unable to submit payroll run for approval.";
+    };
+
+    try {
+      const listRes = await apiClient.get("/v1/payroll/runs");
+      const runs = Array.isArray(listRes?.data)
+        ? listRes.data
+        : Array.isArray(listRes)
+          ? listRes
+          : [];
+      const targetPeriod = normalize(selectedCycle);
+      let existingRun = runs.find(
+        (r) => normalize(r.payPeriod || r.pay_period) === targetPeriod
+      );
+
+      if (!existingRun) {
+        const calcRes = await apiClient.post("/v1/payroll/runs/calculate", {
+          payPeriod: selectedCycle
+        });
+        existingRun = calcRes?.data || calcRes;
+      }
+
+      const runId = existingRun?.id;
+      if (!runId) {
+        onTriggerToast?.(`No backend payroll run found for ${selectedCycle}.`);
+        return;
+      }
+
+      const existingStatus = String(existingRun?.status || "").trim();
+      if (existingStatus === CYCLE_STATUSES.PENDING_APPROVAL) {
+        setCycleStatuses((prev) => ({
+          ...prev,
+          [selectedCycle]: CYCLE_STATUSES.PENDING_APPROVAL
+        }));
+        onTriggerToast?.(`${selectedCycle} (${runId}) is already submitted and awaiting Manager approval.`);
+        return;
+      }
+      if (["Approved", "Locked", "Paid"].includes(existingStatus)) {
+        onTriggerToast?.(`${selectedCycle} (${runId}) cannot be resubmitted because its status is ${existingStatus}.`);
+        return;
+      }
+
+      const patchRes = await apiClient.patch(`/v1/payroll/runs/${runId}/status`, {
+        status: CYCLE_STATUSES.PENDING_APPROVAL
+      });
+      const updatedStatus =
+        patchRes?.data?.status || patchRes?.status || CYCLE_STATUSES.PENDING_APPROVAL;
+
+      const snapshot = { ...(runSnapshots[selectedCycle] || {}) };
+      if (!Object.keys(snapshot).length) {
+        payrollRows.forEach((employee) => {
+          snapshot[employee.id] = { ...employee };
+        });
+      }
+      setRunSnapshots((prev) => ({
+        ...prev,
+        [selectedCycle]: snapshot
+      }));
+      setCycleStatuses((prev) => ({
+        ...prev,
+        [selectedCycle]: updatedStatus
+      }));
+      setLockConfirmation(false);
+
+      onTriggerToast?.(
+        `${selectedCycle} (${runId}) submitted for Manager approval.`
+      );
+    } catch (err) {
+      const msg = extractError(err);
+      console.error("HR payroll submission failed:", err);
+      onTriggerToast?.(`Payroll submission failed: ${msg}`);
+    }
   };
 
   const handleViewPayslip = (
@@ -2244,17 +2652,17 @@ export const PayrollView = ({
   // ============================================================
 
   return (
-    <div className="w-full min-w-0 flex flex-col gap-5 font-sans text-ink">
+    <div className="w-full min-w-0 flex flex-col gap-4 font-sans text-ink">
       {/* PAYROLL NAVIGATION */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-        <div className="hr-tab-track flex flex-wrap items-center gap-1 rounded-xl p-1 w-fit">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 w-full min-w-0">
+        <div className="hr-tab-track flex flex-wrap items-center gap-1 rounded-xl p-1 w-fit max-w-full">
           {tabs.map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => setActivePayrollTab(tab.id)}
               aria-pressed={activePayrollTab === tab.id}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer transition ${
+              className={`flex items-center gap-2 h-8 px-3.5 rounded-lg text-xs font-semibold cursor-pointer transition whitespace-nowrap ${
                 activePayrollTab === tab.id
                   ? "hr-tab-active"
                   : "text-muted hover:text-ink"
@@ -2266,7 +2674,7 @@ export const PayrollView = ({
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center justify-start lg:justify-end gap-2">
           {activePayrollTab === "structures" && (
             <button
               type="button"
@@ -2299,12 +2707,16 @@ export const PayrollView = ({
 
               <button
                 type="button"
-                disabled={!payrollRows.length || isPaidCycle}
+                disabled={!payrollRows.length || isPaidCycle || isPendingApprovalCycle}
                 onClick={handleHrConfirmAndDeposit}
                 className={PRIMARY}
               >
                 <Icon name="check-circle" className="w-4 h-4" />
-                {isPaidCycle ? "Salaries Deposited" : "Confirm & Deposit"}
+                {isPaidCycle
+                  ? "Salaries Deposited"
+                  : isPendingApprovalCycle
+                    ? "Submitted for Approval"
+                    : "Confirm & Deposit"}
               </button>
             </div>
           )}
@@ -2333,6 +2745,28 @@ export const PayrollView = ({
       ====================================================== */}
       {activePayrollTab === "structures" && (
         <div className="flex flex-col gap-4">
+          <div className={`${CARD} px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3`}>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-display font-semibold text-sm text-ink tracking-tight">
+                  Salary Structures Period
+                </h2>
+                <StatusBadge label={selectedCycle} tone="accent" icon="calendar" />
+              </div>
+              <p className="text-xs text-muted mt-0.5">
+                Select the payroll month and year to review and confirm employee salary structures.
+              </p>
+            </div>
+            <div className="shrink-0">
+              <MonthYearPicker
+                label="Payroll Cycle"
+                value={selectedCycle}
+                onChange={selectCycle}
+                options={availableCycles}
+              />
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
             <MetricCard
               label="Total Employees"
@@ -2386,8 +2820,8 @@ export const PayrollView = ({
               }
             />
 
-            <div className="px-6 pb-5 pt-1 flex flex-col 2xl:flex-row items-end gap-3">
-              <div className="w-full 2xl:flex-1">
+            <div className="px-4 sm:px-5 pb-4 pt-1 grid grid-cols-1 xl:grid-cols-[minmax(220px,1.4fr)_minmax(0,3fr)_auto] items-end gap-2.5 w-full min-w-0">
+              <div className="w-full min-w-0">
                 <SearchField
                   value={structureSearch}
                   onChange={setStructureSearch}
@@ -2395,7 +2829,7 @@ export const PayrollView = ({
                 />
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full 2xl:w-auto">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 w-full min-w-0">
                 <FilterSelect
                   label="Grade"
                   value={gradeFilter}
@@ -2417,7 +2851,7 @@ export const PayrollView = ({
                   options={locationOptions}
                   allLabel="All Locations"
                 />
-                <label className="flex flex-col gap-1">
+                <label className="flex flex-col gap-1 min-w-0">
                   <span className="text-[10px] font-semibold text-muted">
                     Status
                   </span>
@@ -2436,14 +2870,14 @@ export const PayrollView = ({
               <button
                 type="button"
                 onClick={resetStructureFilters}
-                className={SECONDARY}
+                className={`${SECONDARY} w-full xl:w-auto`}
               >
                 Reset
               </button>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[1050px] text-left text-xs">
+            <div className="w-full overflow-x-auto">
+              <table className="w-full min-w-[920px] text-left text-xs">
                 <thead className={TABLE_HEAD}>
                   <tr>
                     <th className={TH}>Employee & Email</th>
@@ -2503,13 +2937,13 @@ export const PayrollView = ({
                         />
                       </td>
                       <td className={TD}>
-                        <div className="flex items-center justify-end gap-2 whitespace-nowrap">
+                        <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
                           {row.isConfirmed && (
                             <button
                               type="button"
                               disabled={isLockedCycle}
                               onClick={() => openBonusModal(row)}
-                              className={SECONDARY}
+                              className={ROW_BTN}
                               title={`Bonus for ${selectedCycle}`}
                             >
                               <Icon name="plus" className="w-3.5 h-3.5" />
@@ -2520,7 +2954,7 @@ export const PayrollView = ({
                           <button
                             type="button"
                             onClick={() => openEditStructureModal(row)}
-                            className={SECONDARY}
+                            className={ROW_BTN}
                           >
                             <Icon
                               name={row.isConfirmed ? "eye" : "lock"}
@@ -2602,8 +3036,8 @@ export const PayrollView = ({
               }
             />
 
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[900px] text-left text-xs">
+            <div className="w-full overflow-x-auto">
+              <table className="w-full min-w-[820px] text-left text-xs">
                 <thead className={TABLE_HEAD}>
                   <tr>
                     <th className={TH}>Run ID</th>
@@ -2660,11 +3094,11 @@ export const PayrollView = ({
                         />
                       </td>
                       <td className={TD}>
-                        <div className="flex justify-end items-center gap-2">
+                        <div className="flex justify-end items-center gap-1.5 whitespace-nowrap">
                           <button
                             type="button"
                             onClick={() => selectCycle(run.cycle)}
-                            className={SECONDARY}
+                            className={ROW_BTN}
                           >
                             <Icon name="eye" className="w-3.5 h-3.5" />
                             View
@@ -2674,7 +3108,7 @@ export const PayrollView = ({
                             <button
                               type="button"
                               onClick={() => handleExportPayroll(run.cycle)}
-                              className={SECONDARY}
+                              className={ROW_BTN}
                             >
                               <Icon name="download" className="w-3.5 h-3.5" />
                               Export
@@ -2688,6 +3122,69 @@ export const PayrollView = ({
               </table>
             </div>
           </section>
+
+          {backendRuns.length > 0 && (
+            <section className={`${CARD} overflow-hidden`}>
+              <PanelHeader
+                title="Approved Payroll History & Deposit"
+                description="Backend payroll runs from PostgreSQL. Deposit is available only after Admin Final Approval."
+                icon="check-circle"
+              />
+              <div className="w-full overflow-x-auto">
+                <table className="w-full min-w-[920px] text-left text-xs">
+                  <thead className={TABLE_HEAD}>
+                    <tr>
+                      <th className={TH}>Run ID</th>
+                      <th className={TH}>Pay Period</th>
+                      <th className={TH}>Employees</th>
+                      <th className={`${TH} text-right`}>Gross</th>
+                      <th className={`${TH} text-right`}>Deductions</th>
+                      <th className={`${TH} text-right`}>Net</th>
+                      <th className={TH}>Status</th>
+                      <th className={TH}>Payment Status</th>
+                      <th className={`${TH} text-right`}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line/35">
+                    {backendRuns.map((r) => (
+                      <tr key={r.id} className={ROW}>
+                        <td className={`${TD} font-mono font-semibold text-accent`}>{r.id}</td>
+                        <td className={TD}>{r.payPeriod || r.pay_period}</td>
+                        <td className={TD}>{r.employeeCount ?? r.employee_count ?? 0}</td>
+                        <td className={`${TD} text-right font-num`}>{mask(r.totalGross ?? r.total_gross)}</td>
+                        <td className={`${TD} text-right font-num text-bad`}>{mask(r.totalDeductions ?? r.total_deductions)}</td>
+                        <td className={`${TD} text-right font-num font-semibold text-good`}>{mask(r.totalNet ?? r.total_net)}</td>
+                        <td className={TD}>
+                          <StatusBadge
+                            label={r.status}
+                            tone={["Approved", "Paid", "Locked"].includes(r.status) ? "good" : r.status === "Rejected" ? "bad" : "warn"}
+                          />
+                        </td>
+                        <td className={TD}>{r.paymentStatus || r.status}</td>
+                        <td className={`${TD} text-right`}>
+                          <div className="inline-flex items-center gap-2 justify-end">
+                            {r.status === "Approved" && (
+                              <button type="button" onClick={() => handleHrDeposit(r)} className={PRIMARY}>
+                                Deposit
+                              </button>
+                            )}
+                            {r.status === "Processing" && (
+                              <button type="button" onClick={() => handleHrConfirmPayment(r)} className={PRIMARY}>
+                                Confirm Payment
+                              </button>
+                            )}
+                            {!["Approved", "Processing"].includes(r.status) && (
+                              <span className="text-muted text-[11px]">{r.nextStage || "—"}</span>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
 
           <section className={`${CARD} p-6`}>
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -2710,9 +3207,9 @@ export const PayrollView = ({
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-end gap-2.5">
-                <FilterSelect
-                  label="Payroll Cycle"
+              <div className="flex flex-wrap items-center gap-2">
+                <MonthYearPicker
+                  label="Payroll Period"
                   value={selectedCycle}
                   onChange={selectCycle}
                   options={availableCycles}
@@ -2737,12 +3234,16 @@ export const PayrollView = ({
 
                 <button
                   type="button"
-                  disabled={!payrollRows.length || isPaidCycle}
+                  disabled={!payrollRows.length || isPaidCycle || isPendingApprovalCycle}
                   onClick={handleHrConfirmAndDeposit}
                   className={PRIMARY}
                 >
                   <Icon name="check-circle" className="w-4 h-4" />
-                  {isPaidCycle ? "Salaries Deposited" : "Confirm & Deposit"}
+                  {isPaidCycle
+                    ? "Salaries Deposited"
+                    : isPendingApprovalCycle
+                      ? "Submitted for Approval"
+                      : "Confirm & Deposit"}
                 </button>
               </div>
             </div>
@@ -2785,14 +3286,14 @@ export const PayrollView = ({
               }
             />
 
-            <div className="flex flex-col md:flex-row md:items-end gap-3 px-6 pb-5 pt-1">
+            <div className="flex flex-col md:flex-row md:items-end gap-2.5 px-4 sm:px-5 pb-4 pt-1">
               <SearchField
                 value={runSearch}
                 onChange={setRunSearch}
                 placeholder="Search employee name, ID or department..."
               />
 
-              <div className="w-full md:w-56">
+              <div className="w-full md:w-52 shrink-0">
                 <FilterSelect
                   label="Department"
                   value={runDepartment}
@@ -2814,8 +3315,8 @@ export const PayrollView = ({
               </button>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[1100px] text-left text-xs">
+            <div className="w-full overflow-x-auto">
+              <table className="w-full min-w-[960px] text-left text-xs">
                 <thead className={TABLE_HEAD}>
                   <tr>
                     <th className={TH}>Employee</th>
@@ -2832,7 +3333,11 @@ export const PayrollView = ({
                   {!runPagination.rows.length && (
                     <EmptyTable
                       colSpan={8}
-                      message="No employee payroll records match your filters."
+                      message={
+                        payrollRows.length === 0
+                          ? "No confirmed salary structures available for this payroll period."
+                          : "No employee payroll records match your filters."
+                      }
                     />
                   )}
 
@@ -2920,7 +3425,7 @@ export const PayrollView = ({
             </div>
 
             {payslipSubTab === "employee" && (
-              <FilterSelect
+              <MonthYearPicker
                 label="Salary Cycle"
                 value={selectedCycle}
                 onChange={selectCycle}

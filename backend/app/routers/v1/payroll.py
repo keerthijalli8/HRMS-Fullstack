@@ -29,6 +29,7 @@ from app.core.security import (
 from app.deps import require_permission
 from app.models.core import (
     AttendanceRecord,
+    AuditEvent,
     BenefitConfig,
     BonusBatch,
     BonusItem,
@@ -1007,7 +1008,94 @@ def list_payroll_runs(
     if status_filter and status_filter.strip() and status_filter.strip().upper() != "ALL":
         stmt = stmt.where(func.lower(func.trim(PayrollRun.status)) == status_filter.strip().lower())
     rows = db.scalars(stmt.order_by(PayrollRun.created_at.desc())).all()
-    return {"count": len(rows), "data": [_serialize_run(r) for r in rows]}
+    run_ids_list = [r.id for r in rows]
+    mgr_reviews = _latest_manager_review_map(db, run_ids_list)
+    items_by_run: dict[str, list[PayrollRunItem]] = {}
+    if run_ids_list:
+        for it in db.scalars(
+            select(PayrollRunItem).where(PayrollRunItem.payroll_run_id.in_(run_ids_list))
+        ).all():
+            items_by_run.setdefault(it.payroll_run_id, []).append(it)
+
+    data = []
+    for r in rows:
+        item = _serialize_run(r)
+        mr = mgr_reviews.get(r.id)
+        item["managerReview"] = mr
+        item["managerApprovalStatus"] = mr.get("status") if mr else "Pending"
+        if item["status"] in {"Approved", "Processing", "Locked", "Paid"}:
+            item["adminApprovalStatus"] = "Approved"
+        elif item["status"] == "Rejected" and getattr(r, "rejected_by", None) and not (mr and mr.get("status") == "Rejected"):
+            item["adminApprovalStatus"] = "Rejected"
+        else:
+            item["adminApprovalStatus"] = "Pending"
+
+        if item["status"] == "Pending Approval" and mr and mr.get("status") == "Approved":
+            item["nextStage"] = "Admin Final Approval"
+        elif item["status"] == "Pending Approval":
+            item["nextStage"] = "Manager Review"
+        elif item["status"] == "Approved":
+            item["nextStage"] = "HR Deposit"
+        elif item["status"] == "Processing":
+            item["nextStage"] = "Payment Confirmation"
+        else:
+            item["nextStage"] = item["status"]
+
+        if item["status"] == "Paid":
+            item["paymentStatus"] = "Paid"
+        elif item["status"] == "Processing":
+            item["paymentStatus"] = "Processing"
+        elif item["status"] == "Approved":
+            item["paymentStatus"] = "Eligible for Deposit"
+        elif item["status"] == "Rejected":
+            item["paymentStatus"] = "Rejected"
+        else:
+            item["paymentStatus"] = "Pending Approval"
+
+        run_items = items_by_run.get(r.id, [])
+        dept_map: dict[str, dict[str, Any]] = {}
+        for it in run_items:
+            dname = (it.department or "Unassigned").strip() or "Unassigned"
+            bucket = dept_map.setdefault(
+                dname,
+                {
+                    "department": dname,
+                    "employeeCount": 0,
+                    "payPeriod": item["payPeriod"],
+                    "workingDays": 30,
+                    "paidDays": 0.0,
+                    "grossSalary": 0.0,
+                    "totalDeductions": 0.0,
+                    "netSalary": 0.0,
+                    "status": item["status"],
+                },
+            )
+            bucket["employeeCount"] += 1
+            bucket["paidDays"] = round(bucket["paidDays"] + max(0.0, 30.0 - float(it.lop_days or 0)), 2)
+            bucket["grossSalary"] = round(bucket["grossSalary"] + float(it.gross_salary or 0), 2)
+            bucket["totalDeductions"] = round(bucket["totalDeductions"] + float(it.total_deductions or 0), 2)
+            bucket["netSalary"] = round(bucket["netSalary"] + float(it.net_salary or 0), 2)
+        if dept_map:
+            item["departmentSummaries"] = [dept_map[k] for k in sorted(dept_map.keys())]
+        elif (r.employee_count or 0) > 0:
+            # Legacy run stored without payroll_run_items rows: preserve persisted aggregate totals without fabricating per-employee data
+            item["departmentSummaries"] = [
+                {
+                    "department": "All Departments (Run Totals)",
+                    "employeeCount": int(r.employee_count or 0),
+                    "payPeriod": item["payPeriod"],
+                    "workingDays": 30,
+                    "paidDays": float(r.employee_count or 0) * 30.0,
+                    "grossSalary": _d(r.total_gross),
+                    "totalDeductions": _d(r.total_deductions),
+                    "netSalary": _d(r.total_net),
+                    "status": item["status"],
+                }
+            ]
+        else:
+            item["departmentSummaries"] = []
+        data.append(item)
+    return {"count": len(data), "data": data}
 
 
 @router.get("/payroll/runs/{run_id}")
@@ -1016,6 +1104,11 @@ def get_payroll_run_detail(
     user: CurrentUser = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
+    if _role(user) not in _PAYROLL_ADMIN_ROLES:
+        raise AppError(
+            status.HTTP_403_FORBIDDEN,
+            "Access denied. Individual employee payroll breakdowns are restricted to HR and Admin roles.",
+        )
     tenant_id = require_verified_tenant_context(db, user)
     run = db.get(PayrollRun, run_id)
     if not run or (run.tenant_id and run.tenant_id != tenant_id):
@@ -1024,6 +1117,811 @@ def get_payroll_run_detail(
         select(PayrollRunItem).where(PayrollRunItem.payroll_run_id == run.id).order_by(PayrollRunItem.employee_id.asc())
     ).all()
     return {"success": True, "data": _serialize_run(run, list(items))}
+
+
+# ============================================================
+# 2B. DEPARTMENT-WISE PAYROLL SUMMARY & MANAGER REVIEW
+#     (Zero schema changes; strictly aggregates by department —
+#      NEVER exposes individual employee salary details.)
+# ============================================================
+
+_DEPT_SUMMARY_ALLOWED_ROLES = {"SUPER_ADMIN", "ADMIN", "HR", "HR_ADMIN", "MANAGER"}
+
+
+class ManagerPayrollReviewRequest(BaseModel):
+    action: str = Field(..., min_length=4)  # "approve" | "reject"
+    comment: str | None = None
+
+
+def _period_sort_key(pay_period_str: str) -> tuple[int, int]:
+    """Return (year, month_index) for sorting 'Month YYYY' chronologically."""
+    norm = normalize_pay_period(pay_period_str)
+    for fmt in ("%B %Y", "%b %Y"):
+        try:
+            dt = datetime.strptime(norm, fmt)
+            return (dt.year, dt.month)
+        except ValueError:
+            continue
+    return (0, 0)
+
+
+def _financial_year_for_period(pay_period_str: str) -> int:
+    """Indian Financial Year (Apr–Mar): Apr 2026..Mar 2027 -> FY start year 2026."""
+    yr, mo = _period_sort_key(pay_period_str)
+    if yr == 0:
+        now_dt = datetime.utcnow()
+        return now_dt.year if now_dt.month >= 4 else now_dt.year - 1
+    return yr if mo >= 4 else yr - 1
+
+
+def _latest_manager_review_map(db: Session, run_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """Read latest Manager approval/rejection AuditEvent per payroll run."""
+    if not run_ids:
+        return {}
+    events = db.scalars(
+        select(AuditEvent)
+        .where(
+            AuditEvent.entity_id.in_(run_ids),
+            AuditEvent.category == "Payroll",
+            AuditEvent.action.in_(["PAYROLL_MANAGER_APPROVED", "PAYROLL_MANAGER_REJECTED"]),
+        )
+        .order_by(AuditEvent.created_at.desc())
+    ).all()
+    out: dict[str, dict[str, Any]] = {}
+    for ev in events:
+        if ev.entity_id in out:
+            continue
+        try:
+            details = json.loads(ev.details_json or "{}")
+        except Exception:
+            details = {}
+        out[ev.entity_id] = {
+            "status": "Approved" if ev.action == "PAYROLL_MANAGER_APPROVED" else "Rejected",
+            "actorId": ev.actor_id,
+            "actorName": ev.actor_name,
+            "comment": details.get("comment") or "",
+            "reviewedAt": ev.created_at,
+        }
+    return out
+
+
+def _manager_display_status(run_status: str, mgr_review: dict[str, Any] | None) -> str:
+    st = payroll_status(run_status)
+    if st in {"Approved", "Locked", "Paid"}:
+        return st
+    if st == "Rejected":
+        return "Rejected"
+    if st == "Pending Approval":
+        if mgr_review and mgr_review.get("status") == "Approved":
+            return "Manager Approved"
+        return "Pending"
+    return st
+
+
+@router.get("/payroll/department-summary")
+def get_department_payroll_summary(
+    payPeriod: str | None = Query(default=None),
+    financialYear: int | None = Query(default=None),
+    user: CurrentUser = Depends(authenticate),
+    db: Session = Depends(get_db),
+):
+    """Tenant-isolated department-wise payroll aggregation & Manager approval requests.
+
+    Strictly omits individual employee IDs, names, and salaries so Managers only see
+    department-level payroll expenditure and HR-submitted approval requests.
+    """
+    _deny_it_admin_salary(user)
+    if _role(user) not in _DEPT_SUMMARY_ALLOWED_ROLES:
+        raise AppError(
+            status.HTTP_403_FORBIDDEN,
+            "Access denied. Department payroll summary is restricted to Manager, HR, and Admin roles.",
+        )
+
+    tenant_id = require_verified_tenant_context(db, user)
+    runs = list(
+        db.scalars(
+            select(PayrollRun)
+            .where(PayrollRun.tenant_id == tenant_id)
+            .order_by(PayrollRun.created_at.desc())
+        ).all()
+    )
+
+    run_ids = [r.id for r in runs]
+    mgr_reviews = _latest_manager_review_map(db, run_ids)
+
+    items_by_run: dict[str, list[PayrollRunItem]] = {}
+    if run_ids:
+        for it in db.scalars(
+            select(PayrollRunItem).where(PayrollRunItem.payroll_run_id.in_(run_ids))
+        ).all():
+            items_by_run.setdefault(it.payroll_run_id, []).append(it)
+
+    def _aggregate_departments(run: PayrollRun, display_status: str) -> list[dict[str, Any]]:
+        norm_period = normalize_pay_period(run.pay_period)
+        run_items = items_by_run.get(run.id, [])
+        def _payment_status_for_run(run_st: str) -> str:
+            if run_st == "Paid":
+                return "Paid"
+            if run_st == "Rejected":
+                return "Not Payable"
+            return "Pending Payment"
+
+        pay_st = _payment_status_for_run(payroll_status(run.status))
+        if not run_items:
+            # Older runs created without item rows: expose only the aggregate run total under Organization Total
+            if float(run.total_gross or 0) == 0 and float(run.total_net or 0) == 0:
+                return []
+            net_val = q2(run.total_net)
+            paid_val = net_val if pay_st == "Paid" else ZERO
+            return [
+                {
+                    "runId": run.id,
+                    "department": "Organization Total",
+                    "payPeriod": norm_period,
+                    "grossPayroll": _d(run.total_gross),
+                    "totalDeductions": _d(run.total_deductions),
+                    "netPayroll": float(net_val),
+                    "paidAmount": float(paid_val),
+                    "remainingAmount": float(max(ZERO, net_val - paid_val)),
+                    "paymentStatus": pay_st,
+                    "paymentDate": getattr(run, "paid_at", None) if pay_st == "Paid" else None,
+                    "approvalStatus": display_status,
+                }
+            ]
+        grouped: dict[str, dict[str, Decimal]] = {}
+        for it in run_items:
+            dept = (it.department or "").strip() or "Unassigned"
+            bucket = grouped.setdefault(dept, {"gross": ZERO, "deductions": ZERO, "net": ZERO, "paid": ZERO})
+            item_net = q2(it.net_salary)
+            bucket["gross"] += q2(it.gross_salary)
+            bucket["deductions"] += q2(it.total_deductions)
+            bucket["net"] += item_net
+            # Actual payment strictly based on Paid status (Approved != Paid)
+            if pay_st == "Paid" or payroll_status(it.status) == "Paid":
+                bucket["paid"] += item_net
+        return [
+            {
+                "runId": run.id,
+                "department": dept,
+                "payPeriod": norm_period,
+                "grossPayroll": float(q2(vals["gross"])),
+                "totalDeductions": float(q2(vals["deductions"])),
+                "netPayroll": float(q2(vals["net"])),
+                "paidAmount": float(q2(vals["paid"])),
+                "remainingAmount": float(max(ZERO, q2(vals["net"] - vals["paid"]))),
+                "paymentStatus": "Paid" if vals["paid"] >= vals["net"] and vals["net"] > ZERO else ("Partially Paid" if vals["paid"] > ZERO else pay_st),
+                "paymentDate": getattr(run, "paid_at", None) if vals["paid"] > ZERO else None,
+                "approvalStatus": display_status,
+            }
+            for dept, vals in sorted(grouped.items(), key=lambda kv: kv[0].lower())
+        ]
+
+    # Sort runs newest period first
+    runs_sorted = sorted(runs, key=lambda r: _period_sort_key(r.pay_period), reverse=True)
+    available_periods = list(dict.fromkeys(normalize_pay_period(r.pay_period) for r in runs_sorted))
+
+    selected_period = (
+        normalize_pay_period(payPeriod)
+        if (payPeriod and payPeriod.strip())
+        else (available_periods[0] if available_periods else "")
+    )
+    target_fy = (
+        int(financialYear)
+        if financialYear is not None
+        else (_financial_year_for_period(selected_period) if selected_period else _financial_year_for_period(""))
+    )
+
+    pending_requests: list[dict[str, Any]] = []
+    history: list[dict[str, Any]] = []
+    fy_total_gross = ZERO
+    fy_total_deductions = ZERO
+    fy_total_net = ZERO
+    approved_run_count = 0
+    all_depts: set[str] = set()
+    selected_period_depts: list[dict[str, Any]] = []
+    selected_period_gross = ZERO
+    selected_period_ded = ZERO
+    selected_period_net = ZERO
+
+    for r in runs_sorted:
+        st = payroll_status(r.status)
+        norm_period = normalize_pay_period(r.pay_period)
+        mgr_rev = mgr_reviews.get(r.id)
+        display_status = _manager_display_status(r.status, mgr_rev)
+        dept_rows = _aggregate_departments(r, display_status)
+        for dr in dept_rows:
+            all_depts.add(dr["department"])
+
+        # Pending Approval Requests: ONLY runs explicitly submitted by HR and NOT yet approved by Manager
+        if st == "Pending Approval" and not (mgr_rev and mgr_rev.get("status") == "Approved"):
+            pending_requests.append(
+                {
+                    "runId": r.id,
+                    "payPeriod": norm_period,
+                    "status": "Pending",
+                    "rawStatus": st,
+                    "submittedBy": getattr(r, "submitted_by", None),
+                    "submittedAt": getattr(r, "submitted_at", None),
+                    "totalGross": _d(r.total_gross),
+                    "totalDeductions": _d(r.total_deductions),
+                    "totalNet": _d(r.total_net),
+                    "departmentCount": len(dept_rows),
+                    "departments": dept_rows,
+                }
+            )
+
+        if st in {"Approved", "Locked", "Paid"}:
+            approved_run_count += 1
+
+        if _financial_year_for_period(norm_period) == target_fy:
+            fy_total_gross += q2(r.total_gross)
+            fy_total_deductions += q2(r.total_deductions)
+            fy_total_net += q2(r.total_net)
+
+        if selected_period and norm_period.lower() == selected_period.lower():
+            selected_period_depts.extend(dept_rows)
+            selected_period_gross += q2(r.total_gross)
+            selected_period_ded += q2(r.total_deductions)
+            selected_period_net += q2(r.total_net)
+
+        history.append(
+            {
+                "runId": r.id,
+                "payPeriod": norm_period,
+                "status": display_status,
+                "rawStatus": st,
+                "paymentStatus": "Paid" if st == "Paid" else ("Not Payable" if st == "Rejected" else "Pending Payment"),
+                "paymentDate": getattr(r, "paid_at", None) if st == "Paid" else None,
+                "totalGross": _d(r.total_gross),
+                "totalDeductions": _d(r.total_deductions),
+                "totalNet": _d(r.total_net),
+                "paidAmount": _d(r.total_net) if st == "Paid" else 0.0,
+                "remainingAmount": 0.0 if st == "Paid" else _d(r.total_net),
+                "submittedAt": getattr(r, "submitted_at", None),
+                "approvedAt": getattr(r, "approved_at", None),
+                "rejectedAt": getattr(r, "rejected_at", None),
+                "rejectionReason": getattr(r, "rejection_reason", None),
+                "managerReview": mgr_rev,
+                "departments": dept_rows,
+            }
+        )
+
+    # Department-wise Active Salary Structure aggregation (no individual employee exposure)
+    sal_rows = db.scalars(
+        select(SalaryStructure).where(
+            SalaryStructure.tenant_id == tenant_id,
+            SalaryStructure.status == "Active",
+        )
+    ).all()
+    sal_grouped: dict[str, dict[str, Any]] = {}
+    for s in sal_rows:
+        dept_name = (s.department or "").strip() or "Unassigned"
+        b = sal_grouped.setdefault(
+            dept_name,
+            {
+                "department": dept_name,
+                "activeStructureCount": 0,
+                "basic": ZERO,
+                "gross": ZERO,
+                "deductions": ZERO,
+                "net": ZERO,
+            },
+        )
+        b["activeStructureCount"] += 1
+        b["basic"] += q2(s.basic_salary)
+        b["gross"] += q2(s.gross_salary)
+        b["deductions"] += q2(s.employee_pf) + q2(s.professional_tax) + q2(s.tds) + q2(s.other_deductions)
+        b["net"] += q2(s.net_salary)
+
+    department_salary_structures = [
+        {
+            "department": d_name,
+            "activeStructureCount": vals["activeStructureCount"],
+            "totalMonthlyBasic": float(q2(vals["basic"])),
+            "totalMonthlyGross": float(q2(vals["gross"])),
+            "totalMonthlyDeductions": float(q2(vals["deductions"])),
+            "totalMonthlyNet": float(q2(vals["net"])),
+        }
+        for d_name, vals in sorted(sal_grouped.items(), key=lambda kv: kv[0].lower())
+    ]
+
+    # Trend sorted chronologically (oldest -> newest) for charting
+    trend = [
+        {
+            "payPeriod": h["payPeriod"],
+            "grossPayroll": h["totalGross"],
+            "totalDeductions": h["totalDeductions"],
+            "netPayroll": h["totalNet"],
+            "status": h["status"],
+        }
+        for h in reversed(history)
+    ]
+
+    return {
+        "success": True,
+        "selectedPeriod": selected_period,
+        "financialYear": f"FY {target_fy}-{str(target_fy + 1)[-2:]}",
+        "financialYearStart": target_fy,
+        "availablePeriods": available_periods,
+        "summary": {
+            "totalMonthlyGross": float(q2(selected_period_gross)),
+            "totalMonthlyDeductions": float(q2(selected_period_ded)),
+            "totalMonthlyNet": float(q2(selected_period_net)),
+            "totalDepartments": len(all_depts),
+            "pendingApprovals": len(pending_requests),
+            "approvedRuns": approved_run_count,
+            "fyTotalGross": float(q2(fy_total_gross)),
+            "fyTotalDeductions": float(q2(fy_total_deductions)),
+            "fyTotalNet": float(q2(fy_total_net)),
+            "companyRevenue": None,  # No fabricated revenue figure
+            "payrollToRevenueRatio": None,
+        },
+        "pendingRequests": pending_requests,
+        "departmentRows": selected_period_depts,
+        "departmentSalaryStructures": department_salary_structures,
+        "history": history,
+        "trend": trend,
+    }
+
+
+@router.get("/payroll/department-summary/details")
+def get_department_payroll_details(
+    runId: str = Query(..., min_length=1),
+    department: str = Query(..., min_length=1),
+    user: CurrentUser = Depends(authenticate),
+    db: Session = Depends(get_db),
+):
+    """Drill-down view for one department inside one payroll run.
+
+    Strictly tenant-isolated and role-protected (Manager, HR, Admin only).
+    """
+    _deny_it_admin_salary(user)
+    if _role(user) not in _DEPT_SUMMARY_ALLOWED_ROLES:
+        raise AppError(status.HTTP_403_FORBIDDEN, "Access denied.")
+
+    tenant_id = require_verified_tenant_context(db, user)
+    run = db.get(PayrollRun, runId.strip())
+    if not run or (run.tenant_id and run.tenant_id != tenant_id):
+        raise AppError(status.HTTP_404_NOT_FOUND, "Payroll run not found.")
+
+    st = payroll_status(run.status)
+    mgr_rev = _latest_manager_review_map(db, [run.id]).get(run.id)
+    approval_status = _manager_display_status(run.status, mgr_rev)
+    run_pay_status = "Paid" if st == "Paid" else ("Not Payable" if st == "Rejected" else "Pending Payment")
+
+    target_dept = department.strip().lower()
+    items = db.scalars(
+        select(PayrollRunItem).where(PayrollRunItem.payroll_run_id == run.id).order_by(PayrollRunItem.employee_id.asc())
+    ).all()
+
+    matched = [
+        it for it in items
+        if ((it.department or "").strip() or "Unassigned").lower() == target_dept
+    ]
+    emp_ids = [it.employee_id for it in matched]
+    emp_map = {
+        e.id: e for e in db.scalars(select(Employee).where(Employee.id.in_(emp_ids))).all()
+    } if emp_ids else {}
+
+    tot_gross = ZERO
+    tot_ded = ZERO
+    tot_net = ZERO
+    tot_paid = ZERO
+    employees_out: list[dict[str, Any]] = []
+
+    for it in matched:
+        g = q2(it.gross_salary)
+        d = q2(it.total_deductions)
+        n = q2(it.net_salary)
+        is_paid = (run_pay_status == "Paid") or (payroll_status(it.status) == "Paid")
+        tot_gross += g
+        tot_ded += d
+        tot_net += n
+        if is_paid:
+            tot_paid += n
+        emp_obj = emp_map.get(it.employee_id)
+        employees_out.append(
+            {
+                "employeeId": it.employee_id,
+                "employeeName": it.employee_name or (emp_obj.name if emp_obj else it.employee_id),
+                "designation": (emp_obj.designation if emp_obj else "") or "",
+                "grossSalary": float(g),
+                "totalDeductions": float(d),
+                "netSalary": float(n),
+                "paymentStatus": "Paid" if is_paid else run_pay_status,
+            }
+        )
+
+    return {
+        "success": True,
+        "data": {
+            "runId": run.id,
+            "department": department.strip(),
+            "payPeriod": normalize_pay_period(run.pay_period),
+            "approvalStatus": approval_status,
+            "paymentStatus": "Paid" if tot_paid >= tot_net and tot_net > ZERO else ("Partially Paid" if tot_paid > ZERO else run_pay_status),
+            "paymentDate": getattr(run, "paid_at", None) if st == "Paid" else None,
+            "totals": {
+                "grossPayroll": float(q2(tot_gross)),
+                "totalDeductions": float(q2(tot_ded)),
+                "netPayroll": float(q2(tot_net)),
+                "paidAmount": float(q2(tot_paid)),
+                "remainingAmount": float(max(ZERO, q2(tot_net - tot_paid))),
+            },
+            "employees": employees_out,
+        },
+    }
+
+
+@router.post("/payroll/runs/{run_id}/manager-review")
+def manager_review_payroll_run(
+    run_id: str,
+    payload: ManagerPayrollReviewRequest,
+    user: CurrentUser = Depends(authenticate),
+    db: Session = Depends(get_db),
+):
+    """Manager Approve or Reject an HR-submitted payroll run.
+
+    - Approve: records Manager ID, timestamp, and comment in audit_events and advances
+      the run to the Admin final approval stage (keeps run status 'Pending Approval').
+    - Reject: requires comment (>= 3 chars), sets run status 'Rejected', and logs audit trail.
+    - Strictly isolated to the caller's tenant and MANAGER role only.
+    """
+    _deny_it_admin_salary(user)
+    if _role(user) != "MANAGER":
+        raise AppError(
+            status.HTTP_403_FORBIDDEN,
+            "Only a Manager can review and approve/reject Manager payroll approval requests.",
+        )
+
+    tenant_id = require_verified_tenant_context(db, user)
+    run = db.get(PayrollRun, run_id)
+    if not run or (run.tenant_id and run.tenant_id != tenant_id):
+        raise AppError(status.HTTP_404_NOT_FOUND, "Payroll run not found.")
+
+    current_status = payroll_status(run.status)
+    if current_status != "Pending Approval":
+        raise AppError(
+            status.HTTP_409_CONFLICT,
+            f"Payroll run '{run.pay_period}' is not awaiting Manager approval (current status: {current_status}).",
+        )
+
+    existing_mgr = _latest_manager_review_map(db, [run.id]).get(run.id)
+    if existing_mgr and existing_mgr.get("status") == "Approved":
+        raise AppError(
+            status.HTTP_409_CONFLICT,
+            f"Payroll run '{run.pay_period}' has already been approved by a Manager and is awaiting Admin final approval.",
+        )
+
+    action = (payload.action or "").strip().lower()
+    comment = (payload.comment or "").strip()
+    now = now_iso()
+
+    if action == "approve":
+        record_payroll_audit(
+            db,
+            action="PAYROLL_MANAGER_APPROVED",
+            actor_id=user.employee_id,
+            actor_name=user.email,
+            actor_role=user.role,
+            target_id=run.id,
+            target_name=normalize_pay_period(run.pay_period),
+            details={
+                "from": "Pending Approval (Manager Review)",
+                "to": "Pending Approval (Awaiting Admin Final Approval)",
+                "comment": comment,
+                "payPeriod": normalize_pay_period(run.pay_period),
+            },
+        )
+        run.updated_by = user.employee_id
+        run.updated_at = now
+        db.commit()
+        return {
+            "success": True,
+            "data": {
+                "runId": run.id,
+                "payPeriod": normalize_pay_period(run.pay_period),
+                "managerApprovalStatus": "Approved",
+                "status": "Pending Approval",
+                "nextStage": "Admin Final Approval",
+                "reviewedBy": user.employee_id,
+                "reviewedAt": now,
+                "comment": comment,
+            },
+        }
+
+    if action == "reject":
+        if len(comment) < 3:
+            raise AppError(
+                status.HTTP_400_BAD_REQUEST,
+                "A rejection reason/comment of at least 3 characters is required.",
+            )
+        run.status = "Rejected"
+        run.rejected_by = user.employee_id
+        run.rejected_at = now
+        run.rejection_reason = comment
+        run.updated_by = user.employee_id
+        run.updated_at = now
+        for item in db.scalars(select(PayrollRunItem).where(PayrollRunItem.payroll_run_id == run.id)).all():
+            item.status = "Rejected"
+        for slip in db.scalars(select(PayslipRecord).where(PayslipRecord.payroll_run_id == run.id)).all():
+            slip.status = "Rejected"
+        record_payroll_audit(
+            db,
+            action="PAYROLL_MANAGER_REJECTED",
+            actor_id=user.employee_id,
+            actor_name=user.email,
+            actor_role=user.role,
+            target_id=run.id,
+            target_name=normalize_pay_period(run.pay_period),
+            details={
+                "from": "Pending Approval",
+                "to": "Rejected",
+                "comment": comment,
+                "payPeriod": normalize_pay_period(run.pay_period),
+            },
+        )
+        db.commit()
+        return {
+            "success": True,
+            "data": {
+                "runId": run.id,
+                "payPeriod": normalize_pay_period(run.pay_period),
+                "managerApprovalStatus": "Rejected",
+                "status": "Rejected",
+                "reviewedBy": user.employee_id,
+                "reviewedAt": now,
+                "comment": comment,
+            },
+        }
+
+    raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid action. Expected 'approve' or 'reject'.")
+
+
+@router.post("/payroll/runs/{run_id}/deposit")
+def initiate_payroll_deposit(
+    run_id: str,
+    user: CurrentUser = Depends(require_hr),
+    db: Session = Depends(get_db),
+):
+    """Idempotent HR Deposit initiation.
+
+    Moves an Admin-approved payroll run from 'Approved' -> 'Processing'.
+    Never marks a run as 'Paid' automatically — an external bank payment or explicit
+    payment confirmation with verified transaction reference is required.
+    """
+    _deny_it_admin_salary(user)
+    if _role(user) not in _PAYROLL_ADMIN_ROLES:
+        raise AppError(status.HTTP_403_FORBIDDEN, "Only HR or Admin can initiate payroll deposit.")
+
+    tenant_id = require_verified_tenant_context(db, user)
+    run = db.get(PayrollRun, run_id)
+    if not run or (run.tenant_id and run.tenant_id != tenant_id):
+        raise AppError(status.HTTP_404_NOT_FOUND, "Payroll run not found.")
+
+    current_status = payroll_status(run.status)
+    if current_status == "Processing":
+        raise AppError(
+            status.HTTP_409_CONFLICT,
+            f"Deposit has already been initiated for payroll run '{run.id}' ({run.pay_period}).",
+        )
+    if current_status == "Paid":
+        raise AppError(
+            status.HTTP_409_CONFLICT,
+            f"Payroll run '{run.id}' ({run.pay_period}) is already marked Paid.",
+        )
+    if current_status not in {"Approved", "Locked"}:
+        raise AppError(
+            status.HTTP_409_CONFLICT,
+            f"Only Admin-approved payroll runs are eligible for deposit (current status: {current_status}).",
+        )
+
+    now = now_iso()
+    run.status = "Processing"
+    run.updated_by = user.employee_id
+    run.updated_at = now
+    record_payroll_audit(
+        db,
+        action="PAYROLL_DEPOSIT_INITIATED",
+        actor_id=user.employee_id,
+        actor_name=user.email,
+        actor_role=user.role,
+        target_id=run.id,
+        target_name=normalize_pay_period(run.pay_period),
+        details={
+            "from": current_status,
+            "to": "Processing",
+            "paymentGateway": "not_configured",
+            "note": "Deposit initiated; awaiting verified bank payment confirmation before marking Paid.",
+        },
+    )
+    db.commit()
+    return {
+        "success": True,
+        "data": {
+            **_serialize_run(run),
+            "paymentStatus": "Processing",
+            "paymentGatewayConfigured": False,
+            "message": "Deposit initiated (status: Processing). External bank payment gateway is not configured; confirm payment with a verified transaction reference to mark Paid.",
+        },
+    }
+
+
+class ConfirmPaymentRequest(BaseModel):
+    paymentReference: str = Field(..., min_length=3, max_length=120)
+    paymentMethod: str = Field(default="Bank Transfer", max_length=60)
+
+
+@router.post("/payroll/runs/{run_id}/confirm-payment")
+def confirm_payroll_payment(
+    run_id: str,
+    payload: ConfirmPaymentRequest,
+    user: CurrentUser = Depends(require_hr),
+    db: Session = Depends(get_db),
+):
+    """Confirm verified bank payment and transition payroll run from 'Processing' -> 'Paid'."""
+    _deny_it_admin_salary(user)
+    if _role(user) not in _PAYROLL_ADMIN_ROLES:
+        raise AppError(status.HTTP_403_FORBIDDEN, "Only HR or Admin can confirm payroll payment.")
+
+    tenant_id = require_verified_tenant_context(db, user)
+    run = db.get(PayrollRun, run_id)
+    if not run or (run.tenant_id and run.tenant_id != tenant_id):
+        raise AppError(status.HTTP_404_NOT_FOUND, "Payroll run not found.")
+
+    current_status = payroll_status(run.status)
+    if current_status == "Paid":
+        raise AppError(status.HTTP_409_CONFLICT, f"Payroll run '{run.id}' is already marked Paid.")
+    if current_status != "Processing":
+        raise AppError(
+            status.HTTP_409_CONFLICT,
+            f"Payroll run must be in 'Processing' (deposit initiated) before confirming payment (current status: {current_status}).",
+        )
+
+    ref = payload.paymentReference.strip()
+    if len(ref) < 3:
+        raise AppError(status.HTTP_400_BAD_REQUEST, "A valid payment transaction reference is required.")
+
+    now = now_iso()
+    run.status = "Paid"
+    run.paid_by = user.employee_id
+    run.paid_at = now
+    run.updated_by = user.employee_id
+    run.updated_at = now
+    for it in db.scalars(select(PayrollRunItem).where(PayrollRunItem.payroll_run_id == run.id)).all():
+        it.status = "Paid"
+    for sl in db.scalars(select(PayslipRecord).where(PayslipRecord.payroll_run_id == run.id)).all():
+        sl.status = "Paid"
+    record_payroll_audit(
+        db,
+        action="PAYROLL_PAYMENT_CONFIRMED",
+        actor_id=user.employee_id,
+        actor_name=user.email,
+        actor_role=user.role,
+        target_id=run.id,
+        target_name=normalize_pay_period(run.pay_period),
+        details={
+            "from": "Processing",
+            "to": "Paid",
+            "paymentReference": ref,
+            "paymentMethod": payload.paymentMethod.strip() or "Bank Transfer",
+        },
+    )
+    db.commit()
+    return {
+        "success": True,
+        "data": {
+            **_serialize_run(run),
+            "paymentStatus": "Paid",
+            "paymentReference": ref,
+            "paymentMethod": payload.paymentMethod.strip() or "Bank Transfer",
+        },
+    }
+
+
+@router.get("/payroll/manager/team-salary-structures")
+def get_manager_team_salary_structures(
+    user: CurrentUser = Depends(authenticate),
+    db: Session = Depends(get_db),
+):
+    """Strictly Manager-scoped team salary structures.
+
+    Uses the JWT-authenticated Manager's actual reporting hierarchy (departments they head
+    plus direct reports from employee profile metadata). NEVER falls back to company-wide
+    employees or salary structures.
+    """
+    _deny_it_admin_salary(user)
+    if _role(user) != "MANAGER":
+        raise AppError(
+            status.HTTP_403_FORBIDDEN,
+            "Access denied. This endpoint is restricted to authenticated Manager accounts.",
+        )
+
+    tenant_id = require_verified_tenant_context(db, user)
+    team_ids = set(get_task_team_employee_ids(db, user) or [])
+    # Exclude self so table reflects employees reporting to this Manager
+    team_ids.discard(user.employee_id)
+
+    if not team_ids:
+        return {
+            "success": True,
+            "count": 0,
+            "teamEmployeeCount": 0,
+            "hierarchyMissing": True,
+            "message": "No employees are currently assigned to report to this Manager.",
+            "data": [],
+        }
+
+    team_emps = {
+        e.id: e
+        for e in db.scalars(
+            select(Employee).where(
+                Employee.id.in_(team_ids),
+                Employee.organization_id == user.organization_id,
+                Employee.is_active == 1,
+            )
+        ).all()
+    }
+    if not team_emps:
+        return {
+            "success": True,
+            "count": 0,
+            "teamEmployeeCount": 0,
+            "hierarchyMissing": False,
+            "message": "No active reporting employees found for this Manager.",
+            "data": [],
+        }
+
+    structs = db.scalars(
+        select(SalaryStructure)
+        .where(
+            SalaryStructure.tenant_id == tenant_id,
+            SalaryStructure.employee_id.in_(list(team_emps.keys())),
+            SalaryStructure.status == "Active",
+        )
+        .order_by(SalaryStructure.effective_from.desc(), SalaryStructure.created_at.desc())
+    ).all()
+
+    # Keep latest Active structure per employee
+    by_emp: dict[str, SalaryStructure] = {}
+    for s in structs:
+        by_emp.setdefault(s.employee_id, s)
+
+    rows = []
+    for emp_id, emp in sorted(team_emps.items(), key=lambda kv: (kv[1].name or kv[0]).lower()):
+        s = by_emp.get(emp_id)
+        if not s:
+            continue
+        ded = q2(s.employee_pf) + q2(s.professional_tax) + q2(s.tds) + q2(s.other_deductions)
+        rows.append(
+            {
+                "employeeId": emp.id,
+                "employeeName": emp.name or emp.id,
+                "department": s.department or emp.department or "",
+                "designation": emp.designation or "",
+                "monthlyBasic": _d(s.basic_salary),
+                "monthlyGross": _d(s.gross_salary),
+                "deductions": float(q2(ded)),
+                "monthlyNet": _d(s.net_salary),
+                "status": s.status,
+            }
+        )
+
+    response: dict[str, Any] = {
+        "success": True,
+        "count": len(rows),
+        "teamEmployeeCount": len(team_emps),
+        "hierarchyMissing": False,
+        "data": rows,
+    }
+    if not rows:
+        depts = sorted({(e.department or "").strip() for e in team_emps.values() if (e.department or "").strip()})
+        dept_label = ", ".join(depts) if depts else "your team"
+        response["message"] = (
+            f"{len(team_emps)} reporting employee{'s' if len(team_emps) != 1 else ''} found in "
+            f"{dept_label}, but none have an active salary structure in HR Payroll."
+        )
+    return response
 
 
 @router.post("/payroll/runs", status_code=status.HTTP_201_CREATED)

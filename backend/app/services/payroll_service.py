@@ -42,9 +42,10 @@ PAYROLL_ALLOWED_TRANSITIONS: dict[str, set[str]] = {
     "Draft": {"Calculated", "Pending Approval"},
     "Calculated": {"Calculated", "Pending Approval", "Rejected"},
     "Pending Approval": {"Approved", "Rejected"},
-    "Approved": {"Locked", "Rejected"},
+    "Approved": {"Processing", "Locked", "Rejected"},
+    "Processing": {"Paid", "Approved"},
     "Rejected": {"Draft", "Calculated"},
-    "Locked": {"Paid", "Approved"},  # Locked -> Approved requires authorized Unlock
+    "Locked": {"Processing", "Paid", "Approved"},  # Locked -> Approved requires authorized Unlock
     "Paid": set(),  # Terminal immutable state
 }
 

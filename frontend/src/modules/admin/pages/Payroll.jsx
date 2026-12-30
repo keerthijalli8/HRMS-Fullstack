@@ -210,18 +210,132 @@ export default function Payroll() {
   };
 
   const finalizeRun = async () => {
-    if (!actualRun || actualRun.status === "approved" || actualRun.status === "finalized") return;
+    if (!actualRun || actualRun.status === "approved" || actualRun.status === "Approved" || actualRun.status === "finalized") return;
     if (!window.confirm(`Approve and finalize payroll for ${period.slice(0, 7)}? This locks the payroll run for editing.`)) return;
     setBusy(true); setError("");
-    const saved = readPayroll();
-    savePayroll({ ...saved, runs: saved.runs.map((item) => item.id === run.id ? { ...item, status: "approved", approved_at: new Date().toISOString() } : item) });
     const targetBackendId = actualRun.backendRunId || run?.backendRunId || actualRun.id;
-    if (hasBackendSession() && targetBackendId) {
-      await apiClient.patch(`/v1/payroll/runs/${encodeURIComponent(targetBackendId)}`, { status: "approved" }).catch(() => {});
+    try {
+      if (hasBackendSession() && targetBackendId) {
+        await apiClient.patch(`/v1/payroll/runs/${encodeURIComponent(targetBackendId)}/status`, { status: "Approved" });
+      }
+      const saved = readPayroll();
+      savePayroll({ ...saved, runs: saved.runs.map((item) => item.id === actualRun.id ? { ...item, status: "Approved", approved_at: new Date().toISOString() } : item) });
+      setNotice("Payroll run approved. Payments remain pending until payment is verified.");
+      await refresh();
+    } catch (err) {
+      const detail = err?.response?.data?.detail || err?.data?.detail || err?.message || "Unable to approve payroll run.";
+      setError(typeof detail === "string" ? detail : JSON.stringify(detail));
+    } finally {
+      setBusy(false);
     }
-    setNotice("Payroll run approved. Payments remain pending until payment is verified."); await refresh();
-    setBusy(false);
   };
+
+  const adminReviewBackendRun = async (runItem, action) => {
+    if (!runItem?.id || !hasBackendSession()) return;
+    let comment = "";
+    if (action === "approve") {
+      if (!window.confirm(`Grant Admin Final Approval for ${runItem.payPeriod || runItem.pay_period} (${runItem.id})? Status will become Approved (not Paid).`)) return;
+      comment = "Final Admin approval";
+    } else {
+      const reason = window.prompt(`Enter rejection reason for ${runItem.payPeriod || runItem.pay_period} (${runItem.id}):`);
+      if (!reason || reason.trim().length < 3) {
+        setError("Rejection reason must be at least 3 characters.");
+        return;
+      }
+      comment = reason.trim();
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const nextStatus = action === "approve" ? "Approved" : "Rejected";
+      await apiClient.patch(`/v1/payroll/runs/${encodeURIComponent(runItem.id)}/status`, {
+        status: nextStatus,
+        comment,
+      });
+      setNotice(
+        action === "approve"
+          ? `Payroll run ${runItem.id} (${runItem.payPeriod || runItem.pay_period}) approved. Eligible for payment (not marked Paid).`
+          : `Payroll run ${runItem.id} (${runItem.payPeriod || runItem.pay_period}) rejected.`
+      );
+      await refresh();
+    } catch (err) {
+      const detail = err?.response?.data?.detail || err?.data?.detail || err?.message || `Unable to ${action} payroll run.`;
+      setError(typeof detail === "string" ? detail : JSON.stringify(detail));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const initiateDeposit = async (runItem) => {
+    if (!runItem?.id || !hasBackendSession()) return;
+    if (!window.confirm(`Initiate deposit for ${runItem.payPeriod || runItem.pay_period} (${runItem.id})? Status will move to Processing until bank payment is confirmed.`)) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const res = await apiClient.post(`/v1/payroll/runs/${encodeURIComponent(runItem.id)}/deposit`, {});
+      setNotice(res?.data?.message || `Deposit initiated for ${runItem.id}. Status is Processing (not Paid).`);
+      await refresh();
+    } catch (err) {
+      const detail = err?.response?.data?.detail || err?.data?.detail || err?.message || "Unable to initiate deposit.";
+      setError(typeof detail === "string" ? detail : JSON.stringify(detail));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmRunPayment = async (runItem) => {
+    if (!runItem?.id || !hasBackendSession()) return;
+    const ref = window.prompt(`Enter verified bank transaction reference for ${runItem.payPeriod || runItem.pay_period} (${runItem.id}):`);
+    if (!ref || ref.trim().length < 3) {
+      setError("A valid bank transaction reference (at least 3 characters) is required.");
+      return;
+    }
+    const method = window.prompt("Payment method:", "Bank Transfer") || "Bank Transfer";
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await apiClient.post(`/v1/payroll/runs/${encodeURIComponent(runItem.id)}/confirm-payment`, {
+        paymentReference: ref.trim(),
+        paymentMethod: method.trim(),
+      });
+      setNotice(`Payment confirmed for ${runItem.id}. Status is now Paid.`);
+      await refresh();
+    } catch (err) {
+      const detail = err?.response?.data?.detail || err?.data?.detail || err?.message || "Unable to confirm payment.";
+      setError(typeof detail === "string" ? detail : JSON.stringify(detail));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const departmentProcessingRows = useMemo(() => {
+    const selectedMonthLabel = new Date(`${period.slice(0, 7)}-01T00:00:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" }).toLowerCase();
+    const targetRuns = runs.filter((r) => String(r.payPeriod || r.pay_period || "").trim().toLowerCase() === selectedMonthLabel);
+    const sourceRuns = targetRuns.length ? targetRuns : runs;
+    const allDeptRows = sourceRuns.flatMap((r) =>
+      (Array.isArray(r.departmentSummaries) ? r.departmentSummaries : []).map((d) => ({
+        ...d,
+        runId: r.id,
+        payPeriod: d.payPeriod || r.payPeriod || r.pay_period,
+        status: d.status || r.status,
+        paymentStatus: r.paymentStatus || r.status,
+      }))
+    );
+    return allDeptRows.filter((row) => {
+      const okDept = dept === "All departments" || row.department === dept;
+      const okStatus = status === "All statuses" || String(row.status || "").toLowerCase() === status.toLowerCase() || String(row.paymentStatus || "").toLowerCase() === status.toLowerCase();
+      return okDept && okStatus;
+    });
+  }, [runs, period, dept, status]);
+
+  const adminFinalApprovalRuns = useMemo(
+    () =>
+      runs.filter(
+        (r) =>
+          String(r.status || "").trim() === "Pending Approval" &&
+          String(r.managerApprovalStatus || r.managerReview?.status || "").trim() === "Approved"
+      ),
+    [runs]
+  );
 
   const recordRevision = (saved, previous, updated, reason = "Salary structure updated") => ({ ...saved, revisionHistory: [{ id: crypto.randomUUID(), previousExperience: experienceLabel(previous || {}, editing), updatedExperience: experienceLabel(updated || {}, editing), previousStructure: previous || {}, updatedStructure: updated || {}, changedBy: "Current administrator", changedAt: new Date().toISOString(), effectiveDate: updated?.effective_date || new Date().toISOString().slice(0, 10), reason }, ...(saved.revisionHistory || [])] });
 
@@ -345,6 +459,70 @@ export default function Payroll() {
     <nav className="payroll-tabs">{["Overview", "Processing", "Salary structures", "History"].map((item) => <button key={item} className={`tab ${tab === item ? "active" : ""}`} aria-pressed={tab === item} onClick={() => setTab(item)}>{item}</button>)}</nav>
     {error && <div className="payroll-alert error" role="alert">{error}</div>}{notice && <div className="payroll-alert success" role="status">{notice}</div>}
     {loading ? <div className="payroll-state"><span className="payroll-spinner" /> Loading payroll records…</div> : <>
+      {(tab === "Overview" || tab === "Processing") && adminFinalApprovalRuns.length > 0 && (
+        <section className="payroll-panel" style={{ borderLeft: "4px solid #0f766e" }}>
+          <div className="payroll-section-heading">
+            <div>
+              <h2>Pending Admin Final Approval ({adminFinalApprovalRuns.length})</h2>
+              <p>Payroll runs submitted by HR and approved by Manager awaiting your final decision.</p>
+            </div>
+          </div>
+          <div className="payroll-table-scroll">
+            <table className="payroll-table">
+              <thead>
+                <tr>
+                  <th>Run ID</th>
+                  <th>Pay Period</th>
+                  <th>Employees</th>
+                  <th>Gross</th>
+                  <th>Deductions</th>
+                  <th>Net</th>
+                  <th>Manager Review</th>
+                  <th>Stage</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {adminFinalApprovalRuns.map((item) => (
+                  <tr key={item.id}>
+                    <td><strong>{item.id}</strong></td>
+                    <td>{item.payPeriod || item.pay_period}</td>
+                    <td>{item.employeeCount ?? item.employee_count ?? 0}</td>
+                    <td>{money(item.totalGross ?? item.total_gross)}</td>
+                    <td className="payroll-deduction">{money(item.totalDeductions ?? item.total_deductions)}</td>
+                    <td className="payroll-net-salary">{money(item.totalNet ?? item.total_net)}</td>
+                    <td>
+                      <small>{item.managerReview?.actorName || item.managerReview?.actorId || "Manager"}</small>
+                      {item.managerReview?.comment && <div><small>{item.managerReview.comment}</small></div>}
+                    </td>
+                    <td><span className="payroll-status pending">Admin Final Approval</span></td>
+                    <td>
+                      <div style={{ display: "flex", gap: "8px" }}>
+                        <button
+                          type="button"
+                          className="payroll-action"
+                          disabled={busy}
+                          onClick={() => adminReviewBackendRun(item, "approve")}
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          className="payroll-action secondary"
+                          disabled={busy}
+                          onClick={() => adminReviewBackendRun(item, "reject")}
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
       {tab === "Overview" && <>
         <section className="payroll-overview-cards">
           {[{ label: "Active employees", value: employees.length, tone: "mint", filter: "Employees" }, { label: "Monthly payroll", value: money(run ? totals.gross : monthlyEstimate), tone: "blue", filter: "Monthly Payroll" }, { label: "Salary paid", value: money(totals.paid), tone: "green", filter: "Paid" }, { label: "Pending payments", value: money(totals.pending), tone: "orange", filter: "Pending" }, { label: "Total deductions", value: money(totals.deductions), tone: "purple", filter: "Deductions" }, { label: "Payroll status", value: run?.status ? run.status.replace(/^./, (letter) => letter.toUpperCase()) : "Not processed", tone: run?.status === "approved" ? "green" : "orange", filter: "Payroll Status" }].map((metric) => <button type="button" key={metric.label} className={`payroll-stat-card ${metric.tone}`} onClick={() => navigate(`/admin/payroll/records?filter=${encodeURIComponent(metric.filter)}`)} aria-label={`Open ${metric.label} details`}><span>{metric.label}</span><strong>{metric.value}</strong><small>{metric.label === "Payroll status" ? period.slice(0, 7) : "View details"}</small></button>)}
@@ -353,12 +531,150 @@ export default function Payroll() {
           <div className="payroll-table-scroll"><table className="payroll-table"><thead><tr>{["Employee", "ID", "Department", "Designation", "Basic", "Gross", "Deductions", "Net", "Actions"].map((head) => <th key={head}>{head}</th>)}</tr></thead><tbody>{employees.map((employee) => { const salary = structures[String(employee.id)] || { basic_salary: employee.salary || 0 }; const amounts = calculate(salary, 1, 1); return <tr key={employee.id}><td><span className="payroll-employee"><i>{initials(employee.name)}</i><b>{employee.name}</b></span></td><td>{employee.employee_id || employee.id}</td><td>{employee.department || "—"}</td><td>{employee.designation || employee.role || "—"}</td><td>{money(salary.basic_salary)}</td><td>{money(amounts.gross)}</td><td className="payroll-deduction">{money(amounts.deductions)}</td><td className="payroll-net-salary">{money(amounts.net)}</td><td><button className="payroll-icon-action" title="Edit salary structure" onClick={() => { setDraft({ employee_id: employee.id, ...Object.fromEntries(["basic_salary", "hra", "da", "conveyance", "medical", "special_allowance", "bonus", "incentives", "pf", "esi", "professional_tax", "tds", "loan_advance", "other_deductions"].map((key) => [key, salary[key] || 0])) }); setEditing(employee); }}><Pencil size={15} /></button></td></tr>; })}{!employees.length && <tr><td colSpan="9" className="payroll-empty">No active employee records found.</td></tr>}</tbody></table></div>
         </section>
       </>}
-      {tab === "Processing" && <section className="payroll-panel"><div className="payroll-section-heading"><div><h2>Monthly payroll processing</h2><p>Build a preview for the selected pay period and approve it after review.</p></div><button className="payroll-action" onClick={beginRun} disabled={busy || Boolean(actualRun)}><Play size={15} />{busy ? "Preparing…" : actualRun ? "Run already exists" : "Generate preview"}</button></div><div className="payroll-process-summary"><div><span>Pay period</span><strong>{period.slice(0, 7)}</strong></div><div><span>Eligible active employees</span><strong>{run?.employee_count || employees.length}</strong></div><div><span>Working days (Mon–Fri)</span><strong>{run?.working_days || workingDaysInMonth(Number(period.slice(0, 4)), Number(period.slice(5, 7)))}</strong></div><div><span>Run status</span><strong>{run?.status || "Not generated"}</strong></div></div><p className="payroll-note">Attendance and approved leave integration requires the corresponding Supabase tables. This preview uses the full standard working day count until those records are connected; no leave or LOP is inferred.</p>{actualRun && <div className="payroll-approval"><span>Review the preview table below before approving this run.</span><button className="payroll-action" onClick={finalizeRun} disabled={busy || ["approved", "finalized"].includes(actualRun.status)}>{["approved", "finalized"].includes(actualRun.status) ? "Approved" : "Approve and finalize"}</button></div>}</section>}
-      {(tab === "Processing" || tab === "History") && <section className="payroll-panel"><div className="payroll-section-heading"><div><h2>{tab === "History" ? "Payroll history and reports" : "Payroll employee table"}</h2><p>{tab === "History" ? `${displayRuns.length} payroll run${displayRuns.length === 1 ? "" : "s"} recorded.` : `${displayDetails.length} payroll details for this run.`}</p></div><button className="payroll-action secondary" onClick={exportCsv}><Download size={15} /> Export CSV</button></div>
-        {tab === "History" && <div className="payroll-history-list">{displayRuns.length ? displayRuns.map((item) => <button key={item.id} className={`payroll-history-item ${item.pay_period === period ? "selected" : ""}`} onClick={() => setPeriod(item.pay_period)}><span><b>{item.pay_period?.slice(0, 7)}</b><small>{item.employee_count || 0} employees</small></span><span className={`payroll-status ${item.status}`}>{item.status}</span></button>) : <div className="payroll-empty">No payroll history yet. Generate a payroll preview to start a pay period.</div>}</div>}
-        <div className="payroll-toolbar"><select value={dept} onChange={(event) => { setDept(event.target.value); setPage(1); }}><option>All departments</option>{departments.map((item) => <option key={item}>{item}</option>)}</select><select value={status} onChange={(event) => { setStatus(event.target.value); setPage(1); }}><option>All statuses</option>{["Paid", "Pending", "Processing", "Failed"].map((item) => <option key={item}>{item}</option>)}</select></div>
-        <div className="payroll-table-scroll"><table className="payroll-table"><thead><tr>{[["employee_name", "Employee"], ["employee_code", "Employee ID"], ["department", "Department"], ["pay_period", "Pay period"], ["working_days", "Working days"], ["paid_days", "Paid days"], ["gross_salary", "Gross"], ["total_deductions", "Deductions"], ["net_salary", "Net salary"], ["payment_status", "Status"]].map(([key, label]) => <th key={key}><button className="payroll-sort" onClick={() => setSort((current) => ({ key, direction: current.key === key && current.direction === "asc" ? "desc" : "asc" }))}>{label} ↕</button></th>)}<th>Actions</th></tr></thead><tbody>{visible.map((row) => <tr key={row.id}><td><span className="payroll-employee"><i>{initials(row.employee_name)}</i><b>{row.employee_name}</b></span></td><td>{row.employee_code || row.employee_id}</td><td>{row.employee?.department || "—"}</td><td>{period.slice(0, 7)}</td><td>{row.working_days}</td><td>{row.paid_days}</td><td>{money(row.gross_salary)}</td><td className="payroll-deduction">{money(row.total_deductions)}</td><td className="payroll-net-salary">{money(row.net_salary)}</td><td><span className={`payroll-status ${String(row.payment_status).toLowerCase()}`}>{row.payment_status}</span></td><td><div className="payroll-row-actions"><button className="payroll-icon-action" title="View payslip" onClick={() => openPayslip(row)}><FileText size={15} /></button>{row.payment_status !== "Paid" && <select aria-label="Update payment status" value={row.payment_status} onChange={(event) => updatePayment(row, event.target.value)}><option>Pending</option><option>Processing</option><option>Failed</option><option>Paid</option></select>}</div></td></tr>)}{!visible.length && <tr><td colSpan="11" className="payroll-empty">{run ? "No employees match these filters." : "No payroll run for this pay period. Generate a preview to begin."}</td></tr>}</tbody></table></div><footer className="payroll-table-footer"><span>{filtered.length} employees</span><div><button disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button><span>Page {page} of {pages}</span><button disabled={page >= pages} onClick={() => setPage(page + 1)}>Next</button></div></footer>
-      </section>}
+      {tab === "Processing" && (
+        <section className="payroll-panel">
+          <div className="payroll-section-heading">
+            <div>
+              <h2>Department-wise Payroll Summary</h2>
+              <p>Persisted backend payroll aggregates grouped by department (no individual employee rows in Processing).</p>
+            </div>
+            <button className="payroll-action secondary" onClick={exportCsv}><Download size={15} /> Export CSV</button>
+          </div>
+          <div className="payroll-toolbar">
+            <select value={dept} onChange={(event) => { setDept(event.target.value); setPage(1); }}>
+              <option>All departments</option>
+              {[...new Set(departmentProcessingRows.map((d) => d.department).filter(Boolean))].sort().map((item) => <option key={item}>{item}</option>)}
+            </select>
+            <select value={status} onChange={(event) => { setStatus(event.target.value); setPage(1); }}>
+              <option>All statuses</option>
+              {["Draft", "Calculated", "Pending Approval", "Approved", "Processing", "Paid", "Rejected"].map((item) => <option key={item}>{item}</option>)}
+            </select>
+          </div>
+          <div className="payroll-table-scroll">
+            <table className="payroll-table">
+              <thead>
+                <tr>
+                  <th>Department</th>
+                  <th>Employee Count</th>
+                  <th>Pay Period</th>
+                  <th>Working Days</th>
+                  <th>Paid Days</th>
+                  <th>Total Gross Salary</th>
+                  <th>Total Deductions</th>
+                  <th>Total Net Salary</th>
+                  <th>Payroll Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {departmentProcessingRows.map((row) => (
+                  <tr key={`${row.runId}-${row.department}`}>
+                    <td><strong>{row.department}</strong><br /><small>{row.runId}</small></td>
+                    <td>{row.employeeCount}</td>
+                    <td>{row.payPeriod}</td>
+                    <td>{row.workingDays}</td>
+                    <td>{row.paidDays}</td>
+                    <td>{money(row.grossSalary)}</td>
+                    <td className="payroll-deduction">{money(row.totalDeductions)}</td>
+                    <td className="payroll-net-salary">{money(row.netSalary)}</td>
+                    <td><span className={`payroll-status ${String(row.status).toLowerCase().replace(/\s+/g, "-")}`}>{row.status}</span></td>
+                    <td>
+                      <button type="button" className="payroll-action secondary" onClick={() => setTab("History")}>
+                        View Details
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {!departmentProcessingRows.length && (
+                  <tr><td colSpan="10" className="payroll-empty">No persisted department payroll totals found for this filter.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+      {tab === "History" && (
+        <section className="payroll-panel">
+          <div className="payroll-section-heading">
+            <div>
+              <h2>Payroll History & Lifecycle</h2>
+              <p>{displayRuns.length} persisted payroll run{displayRuns.length === 1 ? "" : "s"} across all stages (Approved, Rejected, Pending, Processing, Paid).</p>
+            </div>
+            <button className="payroll-action secondary" onClick={exportCsv}><Download size={15} /> Export CSV</button>
+          </div>
+          <div className="payroll-table-scroll">
+            <table className="payroll-table">
+              <thead>
+                <tr>
+                  <th>Run ID</th>
+                  <th>Pay Period</th>
+                  <th>Employees</th>
+                  <th>Gross Salary</th>
+                  <th>Deductions</th>
+                  <th>Net Salary</th>
+                  <th>Current Status</th>
+                  <th>Manager Approval</th>
+                  <th>Admin Approval</th>
+                  <th>Comments / Date</th>
+                  <th>Payment Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {displayRuns.map((item) => {
+                  const mgrStatus = item.managerApprovalStatus || item.managerReview?.status || "Pending";
+                  const admStatus = item.adminApprovalStatus || (["Approved", "Processing", "Locked", "Paid"].includes(item.status) ? "Approved" : "Pending");
+                  const payStatus = item.paymentStatus || (item.status === "Paid" ? "Paid" : item.status === "Processing" ? "Processing" : item.status === "Approved" ? "Eligible for Deposit" : item.status);
+                  const actionDate = item.paidAt || item.approvedAt || item.rejectedAt || item.submittedAt || item.updatedAt || item.createdAt;
+                  return (
+                    <tr key={item.id}>
+                      <td><strong>{item.id}</strong></td>
+                      <td>{item.payPeriod || item.pay_period}</td>
+                      <td>{item.employeeCount ?? item.employee_count ?? 0}</td>
+                      <td>{money(item.totalGross ?? item.total_gross)}</td>
+                      <td className="payroll-deduction">{money(item.totalDeductions ?? item.total_deductions)}</td>
+                      <td className="payroll-net-salary">{money(item.totalNet ?? item.total_net)}</td>
+                      <td><span className={`payroll-status ${String(item.status).toLowerCase().replace(/\s+/g, "-")}`}>{item.status}</span></td>
+                      <td>
+                        <span>{mgrStatus}</span>
+                        {item.managerReview?.actorName && <div><small>{item.managerReview.actorName}</small></div>}
+                      </td>
+                      <td>
+                        <span>{admStatus}</span>
+                        {item.approvedBy && <div><small>{item.approvedBy}</small></div>}
+                      </td>
+                      <td>
+                        {item.rejectionReason && <div><small style={{ color: "#b91c1c" }}>Rejected: {item.rejectionReason}</small></div>}
+                        {item.managerReview?.comment && <div><small>{item.managerReview.comment}</small></div>}
+                        {actionDate && <div><small>{new Date(actionDate).toLocaleString("en-IN")}</small></div>}
+                      </td>
+                      <td><span className={`payroll-status ${String(payStatus).toLowerCase().replace(/\s+/g, "-")}`}>{payStatus}</span></td>
+                      <td>
+                        <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                          {item.status === "Approved" && (
+                            <button type="button" className="payroll-action" disabled={busy} onClick={() => initiateDeposit(item)}>
+                              Deposit
+                            </button>
+                          )}
+                          {item.status === "Processing" && (
+                            <button type="button" className="payroll-action" disabled={busy} onClick={() => confirmRunPayment(item)}>
+                              Confirm Payment
+                            </button>
+                          )}
+                          {!["Approved", "Processing"].includes(item.status) && <small>—</small>}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {!displayRuns.length && (
+                  <tr><td colSpan="12" className="payroll-empty">No persisted payroll runs found.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
       {tab === "Salary structures" && <section className="payroll-panel"><div className="payroll-section-heading"><div><h2>Salary structures</h2><p>Role, experience, configured components, and calculated totals. Employee names and IDs remain hidden in this view.</p><span className="payroll-demo-note">Experience slabs are policy configuration. Statutory deductions remain separately configurable.</span></div></div><div className="payroll-table-scroll"><table className="payroll-table payroll-experience-table"><thead><tr><th>Role / Designation</th><th>Experience</th><th>Basic</th><th>DA</th><th>HRA</th><th>Other allowances</th><th>PF</th><th>Other deductions</th><th>Gross</th><th>Net</th><th>Effective date</th><th>Status</th><th>Actions</th></tr></thead><tbody>{employees.map((employee) => { const s = structures[String(employee.id)] || { basic_salary: employee.salary || 0 }; const sums = calculate(s, 1, 1); const jobRole = s.job_role || employee.designation || employee.jobRole || employee.role || "—"; const slab = applicableSlab(s, employee, experienceSlabs); const otherAllowances = ["conveyance", "medical", "special_allowance", "bonus", "incentives"].reduce((sum, key) => sum + (sums.componentAmounts[key] || 0), 0); const otherDeductions = ["professional_tax", "tds", "loan_advance", "other_deductions"].reduce((sum, key) => sum + (sums.componentAmounts[key] || 0), 0); const openStructureEditor = () => { setEditMenuEmployee(null); setExperienceOnly(false); setDraft({ employee_id: employee.id, role: jobRole, experience_years: s.experience_years ?? employee.experience_years ?? 0, experience_months: s.experience_months ?? employee.experience_months ?? 0, salary_structure_name: s.salary_structure_name || "", effective_date: s.effective_date || new Date().toISOString().slice(0, 10), status: s.status || "Active", ...Object.fromEntries(salaryComponentKeys.map((key) => [key, s[key] ?? 0])) }); setEditing(employee); }; const openExperienceEditor = () => { setEditMenuEmployee(null); setExperienceOnly(true); setDraft({ employee_id: employee.id, role: jobRole, experience_years: s.experience_years ?? employee.experience_years ?? 0, experience_months: s.experience_months ?? employee.experience_months ?? 0, salary_structure_name: s.salary_structure_name || "", effective_date: s.effective_date || new Date().toISOString().slice(0, 10), status: s.status || "Active", ...Object.fromEntries(salaryComponentKeys.map((key) => [key, s[key] ?? 0])) }); setEditing(employee); }; return <tr key={employee.id}><td><strong>{jobRole}</strong><small>{s.salary_structure_name || "Employee salary structure"}</small></td><td>{experienceLabel(s, employee)}{slab && <small>{slab.label} slab</small>}</td><td>{money(sums.componentAmounts.basic_salary)}</td><td>{money(sums.componentAmounts.da)}</td><td>{money(sums.componentAmounts.hra)}</td><td>{money(otherAllowances)}</td><td>{money(sums.componentAmounts.pf)}</td><td>{money(otherDeductions)}</td><td>{money(sums.gross)}</td><td>{money(sums.net)}</td><td>{s.effective_date || "—"}</td><td><span className={`payroll-status ${s.status === "Inactive" ? "failed" : "approved"}`}>{s.status || "Active"}</span></td><td><div className="payroll-role-actions payroll-edit-menu-wrap"><button type="button" className="payroll-icon-action" title="Edit employee salary details" aria-label="Edit employee salary details" aria-expanded={editMenuEmployee === String(employee.id)} onClick={() => setEditMenuEmployee((current) => current === String(employee.id) ? null : String(employee.id))}><Pencil size={15} /></button>{editMenuEmployee === String(employee.id) && <div className="payroll-edit-menu"><button type="button" onClick={openStructureEditor}>Edit salary</button><button type="button" onClick={openExperienceEditor}>Edit experience</button><button type="button" onClick={() => { setEditMenuEmployee(null); openRoleEditor("employee", String(employee.id), jobRole, s); }}>Edit role</button></div>}</div></td></tr>; })}{!employees.length && !Object.keys(roleStructures).length && <tr><td colSpan="13" className="payroll-empty">No salary structures found.</td></tr>}</tbody></table></div></section>}
 
       {tab === "Salary structures" && <section className="payroll-panel payroll-add-role-kpi"><button type="button" onClick={() => { setRoleEditing({ roleId: null, role: "", structure: {} }); setRoleDraft({ role: "", ...Object.fromEntries(salaryComponentKeys.map((key) => [key, 0])) }); }}><span>Add Role</span><strong>{Object.keys(roleStructures).length}</strong><small>{Object.keys(roleStructures).length === 1 ? "role structure" : "role structures"} configured · Click to add</small></button></section>}

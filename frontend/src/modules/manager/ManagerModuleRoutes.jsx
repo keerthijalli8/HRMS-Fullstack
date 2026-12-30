@@ -56,6 +56,7 @@ import Profile from './pages/Profile';
 import Settings from './pages/Settings';
 import MyTasks from './pages/MyTasks';
 import MyPayslips from './pages/MyPayslips';
+import ManagerPayrollDashboard from './pages/ManagerPayrollDashboard';
 import MyLeaveAttendance from './pages/MyLeaveAttendance';
 import TimesheetReview from '../../shared/TimesheetReview.jsx';
 import SupportTickets from '../../shared/SupportTickets.jsx';
@@ -95,6 +96,7 @@ const ROUTE_TO_META = {
   '/manager/profile': { id: 'profile', title: 'Profile' },
   '/manager/settings': { id: 'settings', title: 'Settings' },
   '/manager/mytasks': { id: 'mytasks', title: 'My Tasks' },
+  '/manager/payroll': { id: 'payroll', title: 'Payroll Approvals' },
   '/manager/payslips': { id: 'mypayslips', title: 'My Payslips' },
   '/manager/myleave': { id: 'myleave', title: 'My Leave & Attendance' },
 };
@@ -887,6 +889,10 @@ function ManagerAppContent() {
                 element={<Profile employees={employees} onTriggerToast={triggerToast} onNavigate={handleNavigate} />}
               />
               <Route path="mytasks" element={<MyTasks onTriggerToast={triggerToast} />} />
+              <Route
+                path="payroll"
+                element={<ManagerPayrollDashboard onTriggerToast={triggerToast} />}
+              />
               <Route path="payslips" element={<MyPayslips />} />
               <Route path="myleave" element={<ModuleAccessGuard module="Leaves" fallbackPath="/manager/dashboard"><MyLeaveAttendance /></ModuleAccessGuard>} />
               <Route path="timesheets" element={<TimesheetReview currentUserId={user?.employeeId} />} />

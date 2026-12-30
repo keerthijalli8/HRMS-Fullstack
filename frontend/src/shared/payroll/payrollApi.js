@@ -54,6 +54,22 @@ export const updatePayrollRunStatus = (runId, status, comment = "") =>
     comment,
   });
 
+// ---------- Department-Wise Summary & Manager Approval Requests ----------
+export const getDepartmentPayrollSummary = (params = {}) =>
+  apiClient.get(`/v1/payroll/department-summary${qs(params)}`);
+
+export const getDepartmentPayrollDetails = (runId, department) =>
+  apiClient.get(`/v1/payroll/department-summary/details${qs({ runId, department })}`);
+
+export const getManagerTeamSalaryStructures = () =>
+  apiClient.get("/v1/payroll/manager/team-salary-structures");
+
+export const managerReviewPayrollRun = (runId, action, comment = "") =>
+  apiClient.post(`/v1/payroll/runs/${encodeURIComponent(runId)}/manager-review`, {
+    action,
+    comment,
+  });
+
 // ---------- Payslips & Authoritative Backend PDF ----------
 export const listPayslips = (params = {}) =>
   apiClient.get(`/v1/payroll/payslips${qs(params)}`);

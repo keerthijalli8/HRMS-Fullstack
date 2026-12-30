@@ -250,7 +250,7 @@ function HrShell() {
 
   return (
     <div className="mod-hr w-full min-h-[100dvh] text-ink flex flex-col items-start">
-      <div className="w-full max-w-[1440px] px-3 sm:px-4 md:pl-0 md:pr-6 py-2.5 flex flex-col md:flex-row md:gap-4 lg:gap-6">
+      <div className="w-full max-w-none px-3 sm:px-4 md:pl-0 md:pr-5 lg:pr-6 py-2.5 flex flex-col md:flex-row md:gap-4 lg:gap-5">
         <Sidebar
           currentRoute={currentRoute}
           setCurrentRoute={navigateTo}
@@ -261,7 +261,7 @@ function HrShell() {
           onClose={() => setMobileNavOpen(false)}
         />
 
-        <main className="flex-1 flex flex-col gap-3 min-w-0">
+        <main className="flex-1 w-full flex flex-col gap-3 min-w-0 overflow-x-hidden">
           <Header
             currentRoute={currentRoute}
             currentUser={currentUser}

@@ -122,7 +122,7 @@ def feedback_items(items: Any) -> list[dict[str, Any]]:
 # ---------- Payroll ----------
 
 PAYROLL_STATUSES = {
-    "draft": "Draft", "processed": "Calculated", "processing": "Calculated", "calculated": "Calculated",
+    "draft": "Draft", "processed": "Calculated", "processing": "Processing", "calculated": "Calculated",
     "pending approval": "Pending Approval", "submitted": "Pending Approval", "pending": "Pending Approval",
     "approved": "Approved", "finalized": "Locked", "finalised": "Locked", "locked": "Locked",
     "paid": "Paid", "rejected": "Rejected",
