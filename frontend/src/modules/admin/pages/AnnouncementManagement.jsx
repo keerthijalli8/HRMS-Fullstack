@@ -6,6 +6,7 @@ import {
   FileText, Inbox, Megaphone, Pencil, Plus, Send, Trash2, Users, X,
 } from "lucide-react";
 import { readAdminProfile } from "../services/adminProfile";
+import { appConfirm } from "../../../components/AppDialog.jsx";
 import { readEmployeeRecords } from "../services/employeeRecords";
 import {
   CATEGORIES, PRIORITIES, createAnnouncementId, getAnnouncementStatus,
@@ -443,8 +444,8 @@ function AnnouncementManagement() {
   };
 
   const editRoute = (item) => navigate(`/admin/announcements/${item.id}/edit`);
-  const handleDelete = (item) => {
-    if (!window.confirm(`Delete draft "${item.title}"? This cannot be undone.`)) return;
+  const handleDelete = async (item) => {
+    if (!(await appConfirm(`Delete draft "${item.title}"? This cannot be undone.`, { title: "Delete Draft", confirmLabel: "Delete", destructive: true }))) return;
     replaceAll(announcements.filter((record) => record.id !== item.id));
   };
   const duplicate = (item) => {

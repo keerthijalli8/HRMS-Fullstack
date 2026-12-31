@@ -341,8 +341,6 @@ def _resolve_admin_org_context(db: Session, user: CurrentUser) -> tuple[Organiza
         ).first()
         if assigned_lic and assigned_lic.organization_id:
             org = db.get(Organization, assigned_lic.organization_id)
-    if not org:
-        org = db.scalars(select(Organization).order_by(Organization.created_at.asc())).first()
 
     tenant: TenantRecord | None = None
     if org and org.tenant_id:
@@ -1092,7 +1090,12 @@ async def payment_gateway_webhook(
     if not hmac.compare_digest(expected, (x_razorpay_signature or "").strip()):
         raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid webhook signature.")
 
-    event = json.loads(raw_body.decode("utf-8"))
+    try:
+        event = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid JSON webhook payload.")
+    if not isinstance(event, dict):
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid JSON webhook payload.")
     event_name = str(event.get("event") or "")
     entity = event.get("payload", {}).get("payment", {}).get("entity", {})
     order_id = entity.get("order_id")
@@ -1106,16 +1109,43 @@ async def payment_gateway_webhook(
     if not payment:
         return {"received": True, "ignored": True}
 
-    sub = db.get(OrganizationSubscription, payment.subscription_id)
-    lic = db.get(CompanyLicense, sub.license_id) if sub else None
+    sub = db.scalars(
+        select(OrganizationSubscription).where(OrganizationSubscription.id == payment.subscription_id).with_for_update()
+    ).first()
+    lic = (
+        db.scalars(
+            select(CompanyLicense).where(CompanyLicense.id == sub.license_id).with_for_update()
+        ).first()
+        if sub
+        else None
+    )
     if not sub or not lic:
         return {"received": True, "ignored": True}
 
     if event_name in {"payment.captured", "order.paid"}:
         if payment.status == "Paid":
             return {"received": True, "duplicate": True}
+        if payment.status not in {"Pending", "Created", "Initiated", "Failed"}:
+            raise AppError(
+                status.HTTP_409_CONFLICT,
+                f"Payment cannot be captured from status '{payment.status}'.",
+            )
+        if lic.status in {"Revoked", "Suspended", "Terminated", "Expired"}:
+            raise AppError(
+                status.HTTP_409_CONFLICT,
+                "License is no longer active for activation.",
+            )
+        if lic.consumed_by_subscription_id not in {None, sub.id}:
+            raise AppError(
+                status.HTTP_409_CONFLICT,
+                "License has already been consumed by another subscription.",
+            )
         _activate_subscription_tx(db, sub, payment, lic, gateway_payment_id=gateway_payment_id, payment_status="Paid")
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            return {"received": True, "duplicate": True}
     elif event_name == "payment.failed" and payment.status != "Paid":
         now = _now_iso()
         payment.status = "Failed"
@@ -1191,7 +1221,7 @@ def admin_get_invoice(
     if not inv:
         raise AppError(status.HTTP_404_NOT_FOUND, "Invoice not found.")
     org, _, _ = _resolve_admin_org_context(db, user)
-    if org and inv.organization_id and inv.organization_id != org.id:
+    if not org or not inv.organization_id or inv.organization_id != org.id:
         raise AppError(status.HTTP_403_FORBIDDEN, "Not authorized to view this invoice.")
     return {
         "data": {

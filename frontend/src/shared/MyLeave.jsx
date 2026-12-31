@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { apiClient } from '../api/index.js';
 import { useLiveData } from '../hooks/useLiveData.js';
 import { Button, DataTable, Field, Message, Panel, Tag } from './ui.jsx';
+import { appConfirm, appPrompt } from '../components/AppDialog.jsx';
 
 // The same names and balance keys the server uses.
 const LEAVE_TYPES = [
@@ -48,8 +49,10 @@ export default function MyLeave({ currentUserId }) {
     { requests: [], balances: {}, holidays: new Set() }
   );
   const [form, setForm] = useState(null);
+  const [dateChangeTarget, setDateChangeTarget] = useState(null);
   const [message, setMessage] = useState({});
   const [saving, setSaving] = useState(false);
+  const todayIso = new Date().toISOString().slice(0, 10);
   const set = (key) => (e) => setForm((prev) => ({ ...prev, [key]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
 
   const fullDays = form ? workingDays(form.startDate, form.endDate, data.holidays) : 0;
@@ -81,9 +84,64 @@ export default function MyLeave({ currentUserId }) {
     const sent = await run(() => apiClient.post('/v1/leaves', { leaveType, startDate, endDate, reason, days }), 'Your leave request was sent for approval.');
     if (sent) setForm(null);
   };
-  const withdraw = (row) => {
-    if (!window.confirm(`Withdraw your ${row.leaveType} request?`)) return;
+  const withdraw = async (row) => {
+    if (!(await appConfirm(`Withdraw your ${row.leaveType} request?`, { title: "Withdraw Leave Request", confirmLabel: "Withdraw", destructive: true }))) return;
     run(() => apiClient.post(`/v1/leaves/${encodeURIComponent(row.id)}/withdraw`), 'Your request was withdrawn.');
+  };
+  const cancelApproved = async (row) => {
+    if (!(await appConfirm(
+      `Cancel your approved ${row.leaveType} leave (${row.startDate} to ${row.endDate})? Your leave balance will be restored.`,
+      { title: "Cancel Approved Leave", confirmLabel: "Cancel Leave", destructive: true }
+    ))) return;
+    const reason = await appPrompt('Optional reason for cancelling this approved leave:', '', {
+      title: 'Cancellation Reason',
+      inputLabel: 'Reason (optional)',
+      confirmLabel: 'Confirm Cancellation',
+      required: false,
+    });
+    if (reason === null) return;
+    run(
+      () => apiClient.post(`/v1/leaves/${encodeURIComponent(row.id)}/cancel-request`, { reason }),
+      'Your approved leave was cancelled and your balance has been updated.'
+    );
+  };
+  const openDateChange = (row) => {
+    setForm(null);
+    setMessage({});
+    setDateChangeTarget({
+      id: row.id,
+      leaveType: row.leaveType,
+      currentStart: row.startDate,
+      currentEnd: row.endDate,
+      currentDays: row.days,
+      startDate: row.startDate,
+      endDate: row.endDate,
+      halfDay: Number(row.days) === 0.5,
+      reason: '',
+    });
+  };
+  const submitDateChange = async (event) => {
+    event.preventDefault();
+    if (!dateChangeTarget) return;
+    const { id, startDate, endDate, halfDay, reason } = dateChangeTarget;
+    if (!startDate || !endDate || endDate < startDate) {
+      setMessage({ error: 'End date must be on or after start date.' });
+      return;
+    }
+    const d1 = new Date(`${startDate}T12:00:00Z`);
+    const d2 = new Date(`${endDate}T12:00:00Z`);
+    const span = Math.round((d2 - d1) / 86400000) + 1;
+    const days = halfDay && span === 1 ? 0.5 : span;
+    const ok = await run(
+      () => apiClient.post(`/v1/leaves/${encodeURIComponent(id)}/date-change-request`, {
+        startDate,
+        endDate,
+        days,
+        reason,
+      }),
+      'Date change request submitted for approval. Your original approved leave remains preserved until reviewed.'
+    );
+    if (ok) setDateChangeTarget(null);
   };
 
   const columns = [
@@ -92,7 +150,27 @@ export default function MyLeave({ currentUserId }) {
     { key: 'days', label: 'Days', numeric: true },
     { key: 'reason', label: 'Reason' },
     { key: 'status', label: 'Status', render: (r) => <><Tag>{r.status}</Tag>{r.reviewComment && <span className="sh-sub">{r.reviewComment}</span>}</> },
-    { key: 'action', label: 'Action', render: (r) => (r.status === 'Pending' ? <Button disabled={saving} onClick={() => withdraw(r)}>Withdraw</Button> : '—') },
+    {
+      key: 'action',
+      label: 'Action',
+      render: (r) => {
+        if (r.status === 'Pending') {
+          return <Button disabled={saving} onClick={() => withdraw(r)}>Withdraw</Button>;
+        }
+        if (r.status === 'Approved') {
+          if (r.endDate < todayIso) {
+            return <span className="sh-sub">Completed</span>;
+          }
+          return (
+            <div className="sh-row">
+              <Button disabled={saving} onClick={() => openDateChange(r)}>Change dates</Button>
+              <Button tone="danger" disabled={saving} onClick={() => cancelApproved(r)}>Cancel</Button>
+            </div>
+          );
+        }
+        return '—';
+      },
+    },
   ];
 
   return (
@@ -127,6 +205,54 @@ export default function MyLeave({ currentUserId }) {
                 <Button type="submit" tone="primary" disabled={saving}>{saving ? 'Sending…' : 'Send request'}</Button>
                 <Button onClick={() => setForm(null)}>Cancel</Button>
               </div>
+            </div>
+          </form>
+        </Panel>
+      )}
+      {dateChangeTarget && (
+        <Panel title={`Request date change (${dateChangeTarget.leaveType})`} level={3}>
+          <form className="sh-grid" onSubmit={submitDateChange}>
+            <p className="sh-note sh-wide">
+              Current approved dates: <strong>{dateChangeTarget.currentStart}</strong> to <strong>{dateChangeTarget.currentEnd}</strong> ({dateChangeTarget.currentDays} day{Number(dateChangeTarget.currentDays) === 1 ? '' : 's'}). Submitting creates a pending reapproval request and preserves the original approved record.
+            </p>
+            <Field label="New From">
+              <input
+                required
+                type="date"
+                value={dateChangeTarget.startDate}
+                onChange={(e) => setDateChangeTarget((prev) => ({ ...prev, startDate: e.target.value }))}
+              />
+            </Field>
+            <Field label="New To">
+              <input
+                required
+                type="date"
+                min={dateChangeTarget.startDate}
+                value={dateChangeTarget.endDate}
+                onChange={(e) => setDateChangeTarget((prev) => ({ ...prev, endDate: e.target.value }))}
+              />
+            </Field>
+            {dateChangeTarget.startDate && dateChangeTarget.startDate === dateChangeTarget.endDate && (
+              <label className="sh-row">
+                <input
+                  type="checkbox"
+                  checked={Boolean(dateChangeTarget.halfDay)}
+                  onChange={(e) => setDateChangeTarget((prev) => ({ ...prev, halfDay: e.target.checked }))}
+                />{' '}
+                Half day
+              </label>
+            )}
+            <Field label="Reason for date change" wide>
+              <textarea
+                required
+                minLength={2}
+                value={dateChangeTarget.reason}
+                onChange={(e) => setDateChangeTarget((prev) => ({ ...prev, reason: e.target.value }))}
+              />
+            </Field>
+            <div className="sh-wide sh-row">
+              <Button type="submit" tone="primary" disabled={saving}>{saving ? 'Submitting…' : 'Submit change request'}</Button>
+              <Button onClick={() => setDateChangeTarget(null)}>Close</Button>
             </div>
           </form>
         </Panel>

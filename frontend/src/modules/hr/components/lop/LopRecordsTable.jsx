@@ -13,6 +13,7 @@ import {
 import { loadAllEmployees, subscribeTeamStore } from '../../services/teamService.js';
 import { LopDetailModal } from './LopDetailModal.jsx';
 import { payMonths } from '../../../../shared/payMonths.js';
+import { appConfirm } from '../../../../components/AppDialog.jsx';
 
 export const LopRecordsTable = ({ currentUser, onTriggerToast }) => {
   const [search, setSearch] = useState("");
@@ -89,7 +90,7 @@ export const LopRecordsTable = ({ currentUser, onTriggerToast }) => {
   };
 
   const handleCancel = async (record) => {
-    if (confirm(`Are you sure you want to cancel LOP request ${record.id} for ${record.employeeName}?`)) {
+    if (await appConfirm(`Are you sure you want to cancel LOP request ${record.id} for ${record.employeeName}?`, { title: "Cancel LOP Request", confirmLabel: "Cancel LOP", destructive: true })) {
       const res = await cancelLopRecord(record.id, currentUser);
       if (res.ok) {
         onTriggerToast?.(`Cancelled LOP ${record.id}`);

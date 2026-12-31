@@ -159,20 +159,25 @@ def find_target_employee(
     *,
     employee_id: str | None,
     email: str,
+    tenant_id: str | None = None,
 ) -> Employee | None:
-    """Locate a matching employee by explicit ID or work email."""
+    """Locate a matching employee by explicit ID or work email within tenant scope."""
     clean_id = (employee_id or "").strip()
     if clean_id:
-        by_id = db.scalars(
-            select(Employee).where(func.lower(Employee.id) == clean_id.lower())
-        ).first()
+        stmt = select(Employee).where(func.lower(Employee.id) == clean_id.lower())
+        if tenant_id:
+            from app.models.core import Organization
+            stmt = stmt.join(Employee.organization).where(Organization.tenant_id == tenant_id)
+        by_id = db.scalars(stmt).first()
         if by_id:
             return by_id
     clean_email = email.strip().lower()
     if clean_email:
-        return db.scalars(
-            select(Employee).where(func.lower(Employee.work_email) == clean_email)
-        ).first()
+        stmt = select(Employee).where(func.lower(Employee.work_email) == clean_email)
+        if tenant_id:
+            from app.models.core import Organization
+            stmt = stmt.join(Employee.organization).where(Organization.tenant_id == tenant_id)
+        return db.scalars(stmt).first()
     return None
 
 
@@ -181,6 +186,7 @@ def release_offer_to_employee_and_mail(
     *,
     offer: dict[str, Any],
     actor_id: str,
+    tenant_id: str | None = None,
     sync_employee_info: bool = True,
     send_email: bool = True,
     pdf_base64: str | None = None,
@@ -188,7 +194,44 @@ def release_offer_to_employee_and_mail(
     pdf_mime_type: str | None = None,
 ) -> dict[str, Any]:
     """Persist offer release, sync changed employee info, store document/notification, and email PDF."""
+    from fastapi import status as http_status
+    from app.core.security import AppError
+    from app.models.core import Organization
+
     clean_email = str(offer.get("email") or "").strip().lower()
+    clean_employee_id = str(offer.get("employeeId") or "").strip() or None
+
+    # Reject cross-tenant employee targets without leaking tenant details.
+    if tenant_id:
+        cross_id = (
+            db.scalars(
+                select(Employee)
+                .join(Employee.organization)
+                .where(
+                    func.lower(Employee.id) == clean_employee_id.lower(),
+                    Organization.tenant_id != tenant_id,
+                )
+            ).first()
+            if clean_employee_id
+            else None
+        )
+        cross_email = (
+            db.scalars(
+                select(Employee)
+                .join(Employee.organization)
+                .where(
+                    func.lower(Employee.work_email) == clean_email,
+                    Organization.tenant_id != tenant_id,
+                )
+            ).first()
+            if clean_email
+            else None
+        )
+        if cross_id or cross_email:
+            raise AppError(
+                http_status.HTTP_404_NOT_FOUND,
+                "Target employee not found.",
+            )
     offer_id = str(offer.get("id") or f"OFF-{secrets.token_hex(3).upper()}").strip()
     candidate_name = str(offer.get("candidateName") or "Candidate").strip()
     position = str(offer.get("position") or "Full Stack Software Engineer").strip()
@@ -213,6 +256,7 @@ def release_offer_to_employee_and_mail(
         db,
         employee_id=offer.get("employeeId"),
         email=clean_email,
+        tenant_id=tenant_id,
     )
 
     employee_updated = False
@@ -311,11 +355,12 @@ def release_offer_to_employee_and_mail(
             )
         )
 
-    onboarding_row = db.scalars(
-        select(OnboardingCandidate).where(
-            func.lower(OnboardingCandidate.email) == clean_email
-        )
-    ).first()
+    onboarding_stmt = select(OnboardingCandidate).where(
+        func.lower(OnboardingCandidate.email) == clean_email
+    )
+    if tenant_id:
+        onboarding_stmt = onboarding_stmt.where(OnboardingCandidate.tenant_id == tenant_id)
+    onboarding_row = db.scalars(onboarding_stmt).first()
     offer_snapshot = {
         **offer,
         "id": offer_id,
@@ -333,6 +378,7 @@ def release_offer_to_employee_and_mail(
     else:
         onboarding_row = OnboardingCandidate(
             id=f"ONB_{secrets.token_hex(4)}",
+            tenant_id=tenant_id,
             name=candidate_name,
             email=clean_email,
             role_title=position,

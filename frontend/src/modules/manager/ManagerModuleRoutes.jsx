@@ -891,7 +891,11 @@ function ManagerAppContent() {
               <Route path="mytasks" element={<MyTasks onTriggerToast={triggerToast} />} />
               <Route
                 path="payroll"
-                element={<ManagerPayrollDashboard onTriggerToast={triggerToast} />}
+                element={
+                  <ModuleAccessGuard module="Payroll" fallbackPath="/manager/dashboard">
+                    <ManagerPayrollDashboard onTriggerToast={triggerToast} />
+                  </ModuleAccessGuard>
+                }
               />
               <Route path="payslips" element={<MyPayslips />} />
               <Route path="myleave" element={<ModuleAccessGuard module="Leaves" fallbackPath="/manager/dashboard"><MyLeaveAttendance /></ModuleAccessGuard>} />

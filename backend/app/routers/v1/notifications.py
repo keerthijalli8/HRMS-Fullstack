@@ -264,7 +264,7 @@ def create_notification(
     title = payload.title.strip()
     message = payload.message.strip()
     meta_payload = dict(payload.meta or {})
-    if target_emp == BROADCAST and user.tenant_id and "tenantId" not in meta_payload:
+    if target_emp == BROADCAST and (user.tenant_id or (user.role or "").strip().upper() != "SUPER_ADMIN"):
         meta_payload["tenantId"] = require_verified_tenant_context(db, user)
 
     existing = db.scalars(

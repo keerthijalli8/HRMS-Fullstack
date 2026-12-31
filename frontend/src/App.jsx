@@ -6,6 +6,8 @@ import { ThemeProvider } from './context/ThemeContext.jsx';
 import { AuthProvider, FACE_ENABLED, useAuth } from './auth/AuthContext.jsx';
 import { RoleGuard } from './auth/RoleGuard.jsx';
 import DashboardChatbot from './components/chatbot/DashboardChatbot.jsx';
+import { ErrorBoundary } from './components/ErrorBoundary.jsx';
+import { DialogProvider } from './components/AppDialog.jsx';
 import { getHomeRouteForRoles } from './auth/roles.js';
 import { Layout } from './modules/auth/components/layout/Layout.jsx';
 
@@ -57,6 +59,8 @@ function ModuleLoadingScreen() {
 
 export function App() {
   return (
+    <ErrorBoundary label="Application">
+    <DialogProvider>
     <BrowserRouter>
       <ToastProvider>
         <AuthProvider>
@@ -98,9 +102,11 @@ export function App() {
               path="/super-admin/*"
               element={
                 <RoleGuard allowedRoles={['SUPER_ADMIN']}>
-                  <React.Suspense fallback={<ModuleLoadingScreen />}>
-                    <SuperAdminModuleRoutes />
-                  </React.Suspense>
+                  <ErrorBoundary label="Super Admin Portal">
+                    <React.Suspense fallback={<ModuleLoadingScreen />}>
+                      <SuperAdminModuleRoutes />
+                    </React.Suspense>
+                  </ErrorBoundary>
                 </RoleGuard>
               }
             />
@@ -108,9 +114,11 @@ export function App() {
               path="/admin/*"
               element={
                 <RoleGuard allowedRoles={['ADMIN']}>
-                  <React.Suspense fallback={<ModuleLoadingScreen />}>
-                    <AdminModuleRoutes />
-                  </React.Suspense>
+                  <ErrorBoundary label="Admin Portal">
+                    <React.Suspense fallback={<ModuleLoadingScreen />}>
+                      <AdminModuleRoutes />
+                    </React.Suspense>
+                  </ErrorBoundary>
                 </RoleGuard>
               }
             />
@@ -118,9 +126,11 @@ export function App() {
               path="/it-admin/*"
               element={
                 <RoleGuard allowedRoles={['IT_ADMIN']}>
-                  <React.Suspense fallback={<ModuleLoadingScreen />}>
-                    <ItAdminModuleRoutes />
-                  </React.Suspense>
+                  <ErrorBoundary label="IT Admin Portal">
+                    <React.Suspense fallback={<ModuleLoadingScreen />}>
+                      <ItAdminModuleRoutes />
+                    </React.Suspense>
+                  </ErrorBoundary>
                 </RoleGuard>
               }
             />
@@ -158,9 +168,11 @@ export function App() {
               path="/employee/*"
               element={
                 <RoleGuard allowedRoles={['EMPLOYEE']}>
-                  <React.Suspense fallback={<ModuleLoadingScreen />}>
-                    <EmployeeModuleRoutes />
-                  </React.Suspense>
+                  <ErrorBoundary label="Employee Portal">
+                    <React.Suspense fallback={<ModuleLoadingScreen />}>
+                      <EmployeeModuleRoutes />
+                    </React.Suspense>
+                  </ErrorBoundary>
                 </RoleGuard>
               }
             />
@@ -174,6 +186,8 @@ export function App() {
         </AuthProvider>
       </ToastProvider>
     </BrowserRouter>
+    </DialogProvider>
+    </ErrorBoundary>
   );
 }
 

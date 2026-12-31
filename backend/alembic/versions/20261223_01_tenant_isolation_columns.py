@@ -33,14 +33,14 @@ _TENANT_TABLES: list[tuple[str | None, str]] = [
     ("talent", "performance_reviews"),
     ("it_assets", "it_assets"),
     ("it_assets", "it_software"),
-    (None, "dashboard_state"),
-    (None, "organization_integrations"),
-    (None, "support_tickets"),
-    (None, "workspace_projects"),
-    (None, "workspace_meetings"),
-    (None, "timesheet_entries"),
-    (None, "tasks"),
-    (None, "employee_documents"),
+    ("operations", "dashboard_state"),
+    ("platform", "organization_integrations"),
+    ("operations", "support_tickets"),
+    ("operations", "workspace_projects"),
+    ("operations", "workspace_meetings"),
+    ("operations", "timesheet_entries"),
+    ("operations", "tasks"),
+    ("operations", "employee_documents"),
 ]
 
 

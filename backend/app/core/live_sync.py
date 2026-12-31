@@ -48,47 +48,70 @@ def infer_topics_from_path(path: str) -> list[str]:
 
 
 class LiveSyncBroker:
-    """Thread-safe revision tracker with fan-out to async SSE subscribers."""
+    """Thread-safe tenant-scoped revision tracker with fan-out to async SSE subscribers."""
+
+    _GLOBAL_KEY = "__global__"
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         # Revisions restart with the server, so browsers need to know when they talk to a new one.
         self._server = secrets.token_hex(4)
-        self._revision = 1
-        self._topic_revisions: dict[str, int] = {"all": 1}
-        self._last_topics: list[str] = []
-        self._updated_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-        self._subscribers: set[tuple[asyncio.AbstractEventLoop, asyncio.Queue[str]]] = set()
+        self._tenant_state: dict[str, dict] = {}
+        self._subscribers: dict[str, set[tuple[asyncio.AbstractEventLoop, asyncio.Queue[str]]]] = {}
 
-    def snapshot(self) -> dict:
+    def _scope_key(self, tenant_id: str | None) -> str:
+        clean = (tenant_id or "").strip()
+        return clean if clean else self._GLOBAL_KEY
+
+    def _get_or_init_state_locked(self, key: str) -> dict:
+        state = self._tenant_state.get(key)
+        if state is None:
+            state = {
+                "revision": 1,
+                "topics": {"all": 1},
+                "lastTopics": [],
+                "updatedAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            }
+            self._tenant_state[key] = state
+        return state
+
+    def snapshot(self, tenant_id: str | None = None) -> dict:
+        key = self._scope_key(tenant_id)
         with self._lock:
+            state = self._get_or_init_state_locked(key)
             return {
                 "server": self._server,
-                "revision": self._revision,
-                "topics": dict(self._topic_revisions),
-                "lastTopics": list(self._last_topics),
-                "updatedAt": self._updated_at,
+                "revision": state["revision"],
+                "topics": dict(state["topics"]),
+                "lastTopics": list(state["lastTopics"]),
+                "updatedAt": state["updatedAt"],
             }
 
-    def bump(self, topics: Iterable[str], path: str = "", method: str = "") -> dict:
+    def bump(
+        self,
+        topics: Iterable[str],
+        path: str = "",  # noqa: ARG002 - intentionally omitted from broadcast payloads
+        method: str = "",  # noqa: ARG002 - intentionally omitted from broadcast payloads
+        tenant_id: str | None = None,
+    ) -> dict:
         normalized = sorted({str(t).strip().lower() for t in topics if str(t).strip()} or {"all"})
         now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        key = self._scope_key(tenant_id)
         with self._lock:
-            self._revision += 1
+            state = self._get_or_init_state_locked(key)
+            state["revision"] += 1
             for topic in normalized:
-                self._topic_revisions[topic] = self._revision
-            self._last_topics = normalized
-            self._updated_at = now_iso
+                state["topics"][topic] = state["revision"]
+            state["lastTopics"] = normalized
+            state["updatedAt"] = now_iso
             payload = {
                 "server": self._server,
-                "revision": self._revision,
-                "topics": dict(self._topic_revisions),
+                "revision": state["revision"],
+                "topics": dict(state["topics"]),
                 "changedTopics": normalized,
-                "path": path,
-                "method": method,
                 "updatedAt": now_iso,
             }
-            subscribers = list(self._subscribers)
+            subscribers = list(self._subscribers.get(key, ()))
 
         encoded = json.dumps(payload)
         for loop, queue in subscribers:
@@ -112,15 +135,30 @@ class LiveSyncBroker:
         except asyncio.QueueFull:
             pass
 
-    def subscribe(self, loop: asyncio.AbstractEventLoop) -> asyncio.Queue[str]:
+    def subscribe(
+        self,
+        loop: asyncio.AbstractEventLoop,
+        tenant_id: str | None = None,
+    ) -> asyncio.Queue[str]:
+        key = self._scope_key(tenant_id)
         queue: asyncio.Queue[str] = asyncio.Queue(maxsize=32)
         with self._lock:
-            self._subscribers.add((loop, queue))
+            self._subscribers.setdefault(key, set()).add((loop, queue))
         return queue
 
-    def unsubscribe(self, loop: asyncio.AbstractEventLoop, queue: asyncio.Queue[str]) -> None:
+    def unsubscribe(
+        self,
+        loop: asyncio.AbstractEventLoop,
+        queue: asyncio.Queue[str],
+        tenant_id: str | None = None,
+    ) -> None:
+        key = self._scope_key(tenant_id)
         with self._lock:
-            self._subscribers.discard((loop, queue))
+            subs = self._subscribers.get(key)
+            if subs:
+                subs.discard((loop, queue))
+                if not subs:
+                    self._subscribers.pop(key, None)
 
 
 live_sync_broker = LiveSyncBroker()

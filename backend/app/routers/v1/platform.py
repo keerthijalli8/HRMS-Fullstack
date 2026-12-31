@@ -253,7 +253,16 @@ def update_plan(
     plan = db.get(SubscriptionPlan, plan_id)
     if not plan:
         raise AppError(status.HTTP_404_NOT_FOUND, "Plan not found.")
-    plan.name = payload.name.strip()
+    normalized_name = payload.name.strip()
+    dup = db.scalars(
+        select(SubscriptionPlan).where(
+            func.lower(SubscriptionPlan.name) == normalized_name.lower(),
+            SubscriptionPlan.id != plan_id,
+        )
+    ).first()
+    if dup:
+        raise AppError(status.HTTP_409_CONFLICT, "A plan with this name already exists.")
+    plan.name = normalized_name
     plan.tier = (payload.tier or payload.name).strip()
     plan.price = float(payload.price or 0)
     plan.annual_price = float(payload.annualPrice or 0)
@@ -264,7 +273,11 @@ def update_plan(
     plan.features_json = json.dumps(payload.features)
     plan.dashboard_modules_json = json.dumps(payload.dashboardModules)
     plan.custom_features_json = json.dumps(payload.customFeatures)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise AppError(status.HTTP_409_CONFLICT, "A plan with this name already exists.")
     return {"success": True, "data": _serialize_plan(plan)}
 
 
@@ -450,15 +463,30 @@ def update_license(
 @router.post("/validate-license")
 def validate_license(
     payload: LicenseValidatePayload,
-    _user: CurrentUser = Depends(authenticate),
+    user: CurrentUser = Depends(authenticate),
     db: Session = Depends(get_db),
 ):
+    from app.core.security import _canonical_role, require_verified_tenant_context
+
+    actor_role = _canonical_role(user.role)
+    if actor_role not in {"SUPER_ADMIN", "ADMIN"}:
+        raise AppError(
+            status.HTTP_403_FORBIDDEN,
+            "Only Super Admin or Organization Admin can validate license keys.",
+        )
+
     key = payload.licenseKey.strip().upper()
     lic = db.scalars(
         select(CompanyLicense).where(func.upper(CompanyLicense.license_key) == key)
     ).first()
     if not lic:
-        return {"valid": False, "message": "License key not found. Check the key and try again."}
+        raise AppError(status.HTTP_404_NOT_FOUND, "License key not found.")
+
+    if actor_role != "SUPER_ADMIN":
+        caller_tenant = require_verified_tenant_context(db, user)
+        if not lic.tenant_id or lic.tenant_id != caller_tenant:
+            raise AppError(status.HTTP_404_NOT_FOUND, "License key not found.")
+
     if lic.status in {"Revoked", "Suspended", "Terminated", "Expired"} or (lic.expires_at and lic.expires_at < today_ist()):
         return {"valid": False, "message": f"License key is {lic.status.lower()}."}
     tenant = db.get(TenantRecord, lic.tenant_id) if lic.tenant_id else None

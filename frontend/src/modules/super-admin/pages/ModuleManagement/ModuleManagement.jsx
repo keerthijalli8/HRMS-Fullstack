@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import "./ModuleManagement.css";
 import { apiClient, getStoredToken } from "../../../../api/index.js";
+import { appConfirm } from "../../../../components/AppDialog.jsx";
 import { subscribeLiveSync } from "../../../../services/liveSync.js";
 import { notifySaveSuccess } from "../../utils/saveNavigation";
 
@@ -107,14 +108,18 @@ export default function ModuleManagement() {
     const syncModules = () => {
       const token = getStoredToken();
       if (!token || token.startsWith("hrms-test-only:")) return Promise.resolve();
-      return Promise.all([
-        apiClient.get("/v1/platform/modules").catch(() => null),
-      ]).then(([modRes]) => {
-        if (!active) return;
-        if (Array.isArray(modRes?.data) && modRes.data.length) {
-          setModules(modRes.data);
-        }
-      });
+      return apiClient
+        .get("/v1/platform/modules")
+        .then((modRes) => {
+          if (!active) return;
+          if (Array.isArray(modRes?.data)) {
+            setModules(modRes.data);
+          }
+        })
+        .catch((err) => {
+          if (!active) return;
+          setNotice(err?.message || "Unable to load live platform modules from backend.");
+        });
     };
 
     syncModules();
@@ -333,9 +338,10 @@ export default function ModuleManagement() {
   const toggleModule = async module => {
     const nextStatus = !module.status;
 
-    if (!window.confirm(
-      `${nextStatus ? "Enable" : "Disable"} ${module.name}?`
-    )) return;
+    if (!(await appConfirm(
+      `${nextStatus ? "Enable" : "Disable"} ${module.name}?`,
+      { title: `${nextStatus ? "Enable" : "Disable"} Module`, confirmLabel: nextStatus ? "Enable" : "Disable" }
+    ))) return;
 
     const token = getStoredToken();
     if (token && !token.startsWith("hrms-test-only:") && String(module.id).startsWith("MOD")) {
@@ -368,9 +374,10 @@ export default function ModuleManagement() {
   };
 
   const deleteModule = async module => {
-    if (!window.confirm(
-      `Delete "${module.name}" from the platform?`
-    )) return;
+    if (!(await appConfirm(
+      `Delete "${module.name}" from the platform?`,
+      { title: "Delete Module", confirmLabel: "Delete", destructive: true }
+    ))) return;
 
     const token = getStoredToken();
     if (token && !token.startsWith("hrms-test-only:") && String(module.id).startsWith("MOD")) {

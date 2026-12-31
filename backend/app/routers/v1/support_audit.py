@@ -408,8 +408,11 @@ def record_audit_log(
 ):
     emp = db.get(Employee, user.employee_id)
     details_payload = dict(payload.details or {})
+    # Never allow client-supplied values to spoof server-authenticated identity or tenant metadata.
     details_payload["clientReported"] = True
+    details_payload["actorId"] = user.employee_id
     details_payload["actorRole"] = user.role
+    details_payload["tenantId"] = user.tenant_id
     evt = AuditEvent(
         id=f"AUD_{secrets.token_hex(5)}",
         actor_id=user.employee_id,

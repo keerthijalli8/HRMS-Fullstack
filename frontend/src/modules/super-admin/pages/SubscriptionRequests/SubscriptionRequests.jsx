@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { apiClient } from "../../../../api/index.js";
 import { useLiveData } from "../../../../hooks/useLiveData.js";
 import { Button, DataTable, Message, Panel, Tag } from "../../../../shared/ui.jsx";
+import { appConfirm } from "../../../../components/AppDialog.jsx";
 
 const load = async () => ((await apiClient.get("/v1/platform/subscription-requests")).data || []).map((row) => ({ ...row, id: row.requestId }));
 const FILTERS = ["Pending", "Approved", "Active", "Rejected", "All"];
@@ -25,7 +26,7 @@ export default function SubscriptionRequests() {
   const rows = data.filter((row) => filter === "All" || row.status === filter);
 
   const setStatus = async (row, status) => {
-    if (CONFIRM[status] && !window.confirm(CONFIRM[status](row))) return;
+    if (CONFIRM[status] && !(await appConfirm(CONFIRM[status](row), { title: `${status} Request`, confirmLabel: status === "Rejected" ? "Reject" : "Confirm", destructive: status === "Rejected" }))) return;
     setBusyId(row.requestId);
     setMessage({});
     try {

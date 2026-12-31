@@ -123,7 +123,14 @@ def upsert_integration(
     row.connection_status = payload.connectionStatus.strip()
     row.sync_status = payload.syncStatus.strip()
     row.last_sync = payload.lastSync
-    row.approval_status = payload.approvalStatus.strip()
+    next_approval = payload.approvalStatus.strip()
+    if next_approval.lower() == "approved" and (user.role or "").strip().upper() not in {"ADMIN", "SUPER_ADMIN"}:
+        if not row or (row.approval_status or "").strip().lower() != "approved":
+            raise AppError(
+                status.HTTP_403_FORBIDDEN,
+                "Only an Organization Admin can approve an integration.",
+            )
+    row.approval_status = next_approval
     row.credentials_configured = 1 if payload.credentialsConfigured else 0
     row.is_active = 1 if payload.active else 0
     row.endpoint = payload.endpoint.strip()

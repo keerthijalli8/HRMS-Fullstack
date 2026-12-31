@@ -8,7 +8,7 @@
     "dev": "node scripts/dev.js",
     "dev:vite": "vite",
     "build": "vite build",
-    "test": "vitest run src/api/client.test.js src/modules/employee/services/leaveService.test.js src/modules/employee/services/taskService.test.js src/modules/hr/services/leaveService.test.js src/modules/hr/services/auditService.test.js src/modules/manager/utils/leaveAdapter.test.js src/modules/manager/components/SearchEmployeeSelect.test.js src/components/chatbot/chatbot.test.jsx",
+    "test": "vitest run src/api/client.test.js src/api/apiErrorStates.test.js src/api/audP115Regressions.test.js src/components/AppDialog.test.js src/components/audP21213Regressions.test.js src/components/chatbot/chatbot.test.jsx src/context/ThemeContext.test.js src/modules/admin/pages/getStoredTokenImport.test.js src/modules/admin/services/departmentHierarchy.test.js src/modules/employee/services/attendanceService.test.js src/modules/employee/services/leaveService.test.js src/modules/employee/services/taskService.test.js src/modules/employee/utils/payrollMonth.test.js src/modules/hr/services/leaveService.test.js src/modules/hr/services/auditService.test.js src/modules/manager/utils/leaveAdapter.test.js src/modules/manager/components/SearchEmployeeSelect.test.js src/modules/super-admin/utils/dashboardMetrics.test.js src/modules/super-admin/utils/subscriptionRecords.test.js src/modules/super-admin/utils/tenantRecords.test.js",
     "preview": "vite preview",
     "test:scripts": "node src/modules/employee/config/navigation.test.js && node src/modules/employee/utils/attendanceEngine.test.js && node src/modules/employee/utils/leaveStatus.test.js && node src/modules/manager/utils/attendanceEngine.test.js && node src/modules/manager/utils/geoUtils.test.js"
   },

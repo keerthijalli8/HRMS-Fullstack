@@ -110,12 +110,35 @@ def test_bug_022_manager_cannot_score_own_performance_review():
 
 
 def test_sec_04_department_uniqueness_is_tenant_scoped():
+    import pytest
+    from sqlalchemy import create_engine
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+    from app.core.database import Base
+    from app.models.core import TenantRecord
+
+    schema_map = {t.schema: None for t in Base.metadata.tables.values() if t.schema}
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+        execution_options={"schema_translate_map": schema_map},
+    )
+    Base.metadata.create_all(bind=engine)
+    TestingSession = sessionmaker(bind=engine, autocommit=False, autoflush=False, expire_on_commit=False)
+
     t1 = f"TEN-P21A-{uuid.uuid4().hex[:5]}"
     t2 = f"TEN-P21B-{uuid.uuid4().hex[:5]}"
     dept_name = f"P21Eng-{uuid.uuid4().hex[:4]}"
     dept_code = f"P21{uuid.uuid4().hex[:3].upper()}"
-    db = SessionLocal()
+    db = TestingSession()
     try:
+        db.add_all([
+            TenantRecord(id=t1, name=t1, domain=f"{t1.lower()}.in", status="Active"),
+            TenantRecord(id=t2, name=t2, domain=f"{t2.lower()}.in", status="Active"),
+        ])
+        db.flush()
         o1 = Organization(id=f"ORG_{uuid.uuid4().hex[:6]}", name=t1, tagline="P21 Test A", tenant_id=t1)
         o2 = Organization(id=f"ORG_{uuid.uuid4().hex[:6]}", name=t2, tagline="P21 Test B", tenant_id=t2)
         db.add_all([o1, o2])
@@ -126,5 +149,12 @@ def test_sec_04_department_uniqueness_is_tenant_scoped():
         db.commit()
         assert db.get(Department, d1.id) is not None
         assert db.get(Department, d2.id) is not None
+
+        # Duplicate code inside the same tenant must raise IntegrityError
+        dup = Department(id=f"DEP_{uuid.uuid4().hex[:6]}", name=f"{dept_name}-dup", code=dept_code, tenant_id=t1, organization_id=o1.id)
+        db.add(dup)
+        with pytest.raises(IntegrityError):
+            db.commit()
+        db.rollback()
     finally:
         db.close()

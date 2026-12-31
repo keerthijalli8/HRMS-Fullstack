@@ -7,18 +7,19 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.security import AppError, CurrentUser, require_roles
-from app.models.core import SaCredit, SaInvoice
+from app.models.core import Organization, SaCredit, SaInvoice
 
 router = APIRouter(prefix="/billing", tags=["Super Admin Billing"])
 
 
 class InvoiceCreate(BaseModel):
     company: str = Field(..., min_length=1)
+    organizationId: str | None = None
     plan: str = "Starter"
     amount: float = Field(..., gt=0)
     tax: float = Field(default=0.0, ge=0)
@@ -99,8 +100,21 @@ def create_invoice(
     total = float(payload.amount) + float(payload.tax or 0)
     paid_amt = total if payload.status.strip() == "Paid" else 0.0
     out_amt = 0.0 if payload.status.strip() == "Paid" else total
+    org_id: str | None = None
+    if payload.organizationId and payload.organizationId.strip():
+        org_obj = db.get(Organization, payload.organizationId.strip())
+        if not org_obj:
+            raise AppError(status.HTTP_404_NOT_FOUND, "Organization not found.")
+        org_id = org_obj.id
+    else:
+        matched_org = db.scalars(
+            select(Organization).where(func.lower(Organization.name) == payload.company.strip().lower())
+        ).first()
+        if matched_org:
+            org_id = matched_org.id
     inv = SaInvoice(
         id=f"INV-{secrets.randbelow(9000) + 1000}",
+        organization_id=org_id,
         company=payload.company.strip(),
         plan=payload.plan.strip() or "Starter",
         amount=float(payload.amount),

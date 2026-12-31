@@ -7,6 +7,7 @@ import React, {
 
 import { jsPDF } from "jspdf";
 import { apiClient, getStoredToken } from "../../../api/index.js";
+import { appConfirm, appPrompt } from "../../../components/AppDialog.jsx";
 import { Icon } from "../components/Icon.jsx";
 import { BrandLogo } from "../../../components/BrandLogo.jsx";
 import { RevealedBenefitsPanel } from "../components/RevealedBenefitsPanel.jsx";
@@ -1420,7 +1421,7 @@ export const PayrollView = ({
 
   const handleHrDeposit = async (runItem) => {
     if (!runItem?.id) return;
-    if (!window.confirm(`Initiate deposit for ${runItem.payPeriod} (${runItem.id})? Status will move to Processing until bank payment is confirmed.`)) return;
+    if (!(await appConfirm(`Initiate deposit for ${runItem.payPeriod} (${runItem.id})? Status will move to Processing until bank payment is confirmed.`, { title: "Initiate Deposit", confirmLabel: "Initiate" }))) return;
     try {
       const res = await apiClient.post(`/v1/payroll/runs/${encodeURIComponent(runItem.id)}/deposit`, {});
       onTriggerToast?.(res?.data?.message || `Deposit initiated for ${runItem.id} (Processing — not marked Paid).`);
@@ -1433,12 +1434,12 @@ export const PayrollView = ({
 
   const handleHrConfirmPayment = async (runItem) => {
     if (!runItem?.id) return;
-    const ref = window.prompt(`Enter verified bank transaction reference for ${runItem.payPeriod} (${runItem.id}):`);
+    const ref = await appPrompt(`Enter verified bank transaction reference for ${runItem.payPeriod} (${runItem.id}):`, "", { title: "Confirm Bank Payment", required: true });
     if (!ref || ref.trim().length < 3) {
       onTriggerToast?.("A valid bank transaction reference (at least 3 characters) is required.");
       return;
     }
-    const method = window.prompt("Payment method:", "Bank Transfer") || "Bank Transfer";
+    const method = (await appPrompt("Payment method:", "Bank Transfer", { title: "Payment Method" })) || "Bank Transfer";
     try {
       await apiClient.post(`/v1/payroll/runs/${encodeURIComponent(runItem.id)}/confirm-payment`, {
         paymentReference: ref.trim(),

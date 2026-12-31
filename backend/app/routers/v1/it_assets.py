@@ -144,9 +144,12 @@ def create_asset(
     db.add(asset)
     try:
         db.commit()
-    except IntegrityError as exc:
+    except IntegrityError:
         db.rollback()
-        raise AppError(status.HTTP_400_BAD_REQUEST, f"Asset tag already exists: {exc.orig}")
+        raise AppError(
+            status.HTTP_409_CONFLICT,
+            "Asset tag already exists in your organization.",
+        )
     return {"success": True, "id": asset.id, "data": _serialize_asset(asset)}
 
 
@@ -186,7 +189,14 @@ def update_asset(
         merged = json.loads(asset.meta_json or "{}")
         merged.update(payload.meta)
         asset.meta_json = json.dumps(merged)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise AppError(
+            status.HTTP_409_CONFLICT,
+            "Asset tag already exists in your organization.",
+        )
     return {"success": True, "data": _serialize_asset(asset)}
 
 

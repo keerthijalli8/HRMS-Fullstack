@@ -132,7 +132,7 @@ export function Profile() {
     return () => {
       cancelled = true;
     };
-  }, [user?.employeeId, user?.name, user?.department, user?.designation, user?.email, user?.role, user?.avatarUrl, user?.profile]);
+  }, [user?.employeeId, user?.name, user?.department, user?.designation, user?.email, user?.role, user?.avatarUrl]);
   const [photoDrawerOpen, setPhotoDrawerOpen] = useState(false);
   const [photoPreview, setPhotoPreview] = useState(null);
   const [photoFileName, setPhotoFileName] = useState('');

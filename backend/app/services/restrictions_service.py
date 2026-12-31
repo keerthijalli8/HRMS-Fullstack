@@ -168,7 +168,20 @@ def _assert_target_manageable(db: Session, actor: CurrentUser, target_employee_i
             "Administrators cannot suspend or terminate their own account.",
             code="SELF_RESTRICTION_FORBIDDEN",
         )
-    if actor.tenant_id and target.organization_id:
+    target_role = _canonical_role(target.role)
+    if target_role in {"ADMIN", "SUPER_ADMIN"}:
+        raise AppError(
+            status.HTTP_403_FORBIDDEN,
+            "Cannot impose suspension or termination on an administrator.",
+            code="ADMIN_TARGET_FORBIDDEN",
+        )
+    if actor.tenant_id:
+        if not target.organization_id:
+            raise AppError(
+                status.HTTP_403_FORBIDDEN,
+                "Not authorized to manage this employee.",
+                code="CROSS_TENANT_FORBIDDEN",
+            )
         _, target_tenant = resolve_employee_tenant_context(db, target)
         if not target_tenant or target_tenant.id != actor.tenant_id:
             raise AppError(
@@ -176,13 +189,6 @@ def _assert_target_manageable(db: Session, actor: CurrentUser, target_employee_i
                 f"Employee '{target_employee_id}' not found.",
                 code="EMPLOYEE_NOT_FOUND",
             )
-    target_role = _canonical_role(target.role)
-    if target_role == "ADMIN":
-        raise AppError(
-            status.HTTP_403_FORBIDDEN,
-            "Cannot impose suspension or termination on another administrator.",
-            code="ADMIN_TARGET_FORBIDDEN",
-        )
     return target
 
 
@@ -1024,13 +1030,21 @@ def perform_checkin(
         )
 
     now_time = datetime.now(ZoneInfo(settings.company_timezone)).strftime("%I:%M %p")
+    from app.core.attendance_gps import enforce_office_geofence, normalize_work_mode
+    canonical_work_mode = normalize_work_mode(work_mode)
+    server_geofence = enforce_office_geofence(
+        db,
+        user.tenant_id,
+        canonical_work_mode,
+        location,
+    )
     rec = existing or AttendanceRecord(
         id=f"ATT_{secrets.token_hex(4)}",
         employee_id=user.employee_id,
         work_date=work_date,
         check_in=now_time,
         check_out=None,
-        work_mode=(work_mode or "office").strip().lower(),
+        work_mode=canonical_work_mode,
         status="Present",
         day_status="PRESENT",
         payroll_deduction=False,
@@ -1038,7 +1052,7 @@ def perform_checkin(
     )
     if existing:
         rec.check_in = now_time
-        rec.work_mode = (work_mode or rec.work_mode or "office").strip().lower()
+        rec.work_mode = canonical_work_mode
         rec.status = "Present"
         rec.day_status = "PRESENT"
         rec.payroll_deduction = False
@@ -1047,7 +1061,7 @@ def perform_checkin(
     else:
         db.add(rec)
 
-    apply_punch_locations(rec, location, is_check_in=True)
+    apply_punch_locations(rec, location, is_check_in=True, server_geofence=server_geofence)
     db.commit()
     db.refresh(rec)
     live_sync_broker.bump(["attendance"], path="/api/attendance/check-in")

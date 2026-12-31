@@ -143,7 +143,7 @@ export function HeaderGpsPunchButton() {
         const gps = await captureUnifiedGpsLocation({
           workMode: "Office",
           officeKey: DEFAULT_OFFICE_KEY,
-          allowFallback: true,
+          allowFallback: false,
         });
         setCurrentGps(gps);
         writeCachedGps(gps);

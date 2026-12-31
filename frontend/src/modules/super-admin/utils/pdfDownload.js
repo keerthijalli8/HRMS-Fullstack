@@ -1,6 +1,7 @@
 import pdfMake from "pdfmake/build/pdfmake";
 import pdfFonts from "pdfmake/build/vfs_fonts";
 import { requireSuperAdminAuthorization } from "./digitalSignature";
+import { appAlert } from "../../../components/AppDialog.jsx";
 
 pdfMake.addVirtualFileSystem(pdfFonts);
 
@@ -207,7 +208,7 @@ export const downloadPdf = async (filename, title, sections, options = {}) => {
     signature = await cropSignatureToVisibleBounds(authorization.signature);
   } catch (error) {
     console.error("Unable to prepare the configured signature for the PDF.", error);
-    window.alert("Unable to prepare your saved signature. Please review Profile settings and try again.");
+    appAlert("Unable to prepare your saved signature. Please review Profile settings and try again.", "Signature Error");
     return false;
   }
 
@@ -286,7 +287,7 @@ export const downloadPdf = async (filename, title, sections, options = {}) => {
     return true;
   } catch (error) {
     console.error("Unable to generate the authorized PDF.", error);
-    window.alert("Unable to generate this authorized PDF. Please try again.");
+    appAlert("Unable to generate this authorized PDF. Please try again.", "PDF Error");
     return false;
   }
 };

@@ -6,7 +6,7 @@ import json
 import secrets
 import uuid
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
@@ -77,14 +77,20 @@ def _serialize_holiday(h: Holiday) -> dict:
 
 
 @router.get("")
-def list_holidays(user: CurrentUser = Depends(authenticate), db: Session = Depends(get_db)):
+def list_holidays(
+    year: int | None = Query(default=None, ge=1900, le=2200),
+    user: CurrentUser = Depends(authenticate),
+    db: Session = Depends(get_db),
+):
     tenant_id = require_verified_tenant_context(db, user)
     _ensure_holiday_columns(db)
-    rows = db.scalars(
-        select(Holiday)
-        .where(Holiday.tenant_id == tenant_id)
-        .order_by(Holiday.holiday_date.asc())
-    ).all()
+    stmt = select(Holiday).where(Holiday.tenant_id == tenant_id)
+    if year is not None:
+        stmt = stmt.where(
+            Holiday.holiday_date >= f"{year:04d}-01-01",
+            Holiday.holiday_date <= f"{year:04d}-12-31",
+        )
+    rows = db.scalars(stmt.order_by(Holiday.holiday_date.asc())).all()
     items = [_serialize_holiday(h) for h in rows]
     return {"count": len(items), "data": items}
 
@@ -156,12 +162,25 @@ def update_holiday(
     holiday = db.get(Holiday, holiday_id)
     if not holiday or holiday.tenant_id != tenant_id:
         raise AppError(status.HTTP_404_NOT_FOUND, "Holiday not found.")
-    if payload.title is not None and payload.title.strip():
-        holiday.title = payload.title.strip()
-    if payload.holidayDate is not None:
-        if not is_valid_iso_date(payload.holidayDate):
-            raise AppError(status.HTTP_400_BAD_REQUEST, "holidayDate must be YYYY-MM-DD.")
-        holiday.holiday_date = payload.holidayDate
+    next_title = payload.title.strip() if (payload.title is not None and payload.title.strip()) else holiday.title
+    next_date = payload.holidayDate if payload.holidayDate is not None else holiday.holiday_date
+    if payload.holidayDate is not None and not is_valid_iso_date(payload.holidayDate):
+        raise AppError(status.HTTP_400_BAD_REQUEST, "holidayDate must be YYYY-MM-DD.")
+    dup = db.scalar(
+        select(Holiday).where(
+            Holiday.tenant_id == tenant_id,
+            Holiday.id != holiday.id,
+            Holiday.holiday_date == next_date,
+            func.lower(Holiday.title) == next_title.lower(),
+        )
+    )
+    if dup:
+        raise AppError(
+            status.HTTP_409_CONFLICT,
+            f"Holiday '{next_title}' already exists on {next_date}.",
+        )
+    holiday.title = next_title
+    holiday.holiday_date = next_date
     if payload.category is not None and payload.category.strip():
         holiday.category = payload.category.strip()
     if payload.location is not None and payload.location.strip():

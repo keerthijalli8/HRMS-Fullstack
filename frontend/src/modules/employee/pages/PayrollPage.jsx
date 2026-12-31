@@ -2195,12 +2195,12 @@ export default function PayrollPage({
       ["Department", settlementDepartment],
       ["Designation", settlementDesignation],
       ["Date of Joining", settlementJoiningDate],
-      ["Last Working Date", "15 Nov 2026"],
-      ["Gratuity (Demo)", "145000"],
-      ["Leave Encashment (Demo)", "34000"],
-      ["Notice Period Recovery", "0"],
-      ["Total Settlement Amount", "179000"],
-      ["Settlement Status", "Pending Approval"],
+      ["Last Working Date", settlementEmployee.lastWorkingDate || "Not available"],
+      ["Gratuity", "Not available"],
+      ["Leave Encashment", "Not available"],
+      ["Notice Period Recovery", "Not available"],
+      ["Total Settlement Amount", "Not available"],
+      ["Settlement Status", "Unavailable — no F&F settlement record returned by backend"],
     ];
 
     const csv = rows
@@ -2825,12 +2825,12 @@ export default function PayrollPage({
                         ["Employee", settlementName],
                         [
                           "Employee ID",
-                          settlementEmployee?.id || "EMP-0016",
+                          settlementEmployee?.id || "Not available",
                         ],
                         ["Department", settlementDepartment],
                         ["Designation", settlementDesignation],
                         ["Date of Joining", settlementJoiningDate],
-                        ["Last Working Day", "15 Nov 2026"],
+                        ["Last Working Day", settlementEmployee?.lastWorkingDate || "Not available"],
                       ].map(([label, value]) => (
                         <div
                           key={label}
@@ -2864,17 +2864,17 @@ export default function PayrollPage({
                   {[
                     {
                       label: "Total Earnings",
-                      value: "₹1,79,000",
+                      value: "Not available",
                       accent: COLORS.good,
                     },
                     {
                       label: "Total Deductions",
-                      value: "₹0",
+                      value: "Not available",
                       accent: COLORS.warn,
                     },
                     {
                       label: "Net Final Settlement",
-                      value: "₹1,79,000",
+                      value: "Not available",
                       accent: COLORS.accent,
                     },
                   ].map((item) => (
@@ -2948,10 +2948,10 @@ export default function PayrollPage({
                         "Unused Eligible Leave Encashment",
                         "₹34,000",
                       ],
-                      ["Notice Period Recovery", "₹0"],
+                      ["Notice Period Recovery", "Not available"],
                       [
                         "Pending Salary / Other Deductions",
-                        "₹0",
+                        "Not available",
                       ],
                     ].map(([label, value]) => (
                       <div
@@ -3003,16 +3003,16 @@ export default function PayrollPage({
                           n={settlementName}
                           s={
                             settlementEmployee?.id ||
-                            "EMP-0016"
+                            "Not available"
                           }
                         />,
-                        "15 Nov 2026",
-                        "₹1,45,000",
-                        "₹0",
-                        "₹34,000",
-                        "₹1,79,000",
+                        settlementEmployee?.lastWorkingDate || "Not available",
+                        "Not available",
+                        "Not available",
+                        "Not available",
+                        "Not available",
                         <Pill key="status" k="warn">
-                          Pending Approval
+                          Unavailable
                         </Pill>,
                         "Not Scheduled",
                       ],
@@ -3021,7 +3021,7 @@ export default function PayrollPage({
                 </div>
 
                 <p className="text-xs text-muted mt-4">
-                  Settlement amounts are illustrative examples.
+                  No full &amp; final settlement record is currently available from the backend API.
                 </p>
               </>
             )}

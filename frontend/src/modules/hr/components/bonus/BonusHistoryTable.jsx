@@ -3,6 +3,7 @@ import { Icon } from '../Icon.jsx';
 import { Select } from '../Select.jsx';
 import { formatINR } from '../../utils/renderValue.js';
 import { exportBonusToCSV, cancelBonus } from '../../services/bonusService.js';
+import { appConfirm } from '../../../../components/AppDialog.jsx';
 
 export const BonusHistoryTable = ({
   bonuses = [],
@@ -34,8 +35,8 @@ export const BonusHistoryTable = ({
   }, [bonuses, search, statusFilter]);
 
   // Handle Cancel
-  const handleCancel = (bonusId) => {
-    if (!window.confirm("Are you sure you want to cancel this bonus allocation?")) return;
+  const handleCancel = async (bonusId) => {
+    if (!(await appConfirm("Are you sure you want to cancel this bonus allocation?", { title: "Cancel Bonus Allocation", confirmLabel: "Cancel Bonus", destructive: true }))) return;
     try {
       cancelBonus(bonusId, currentUser);
       onTriggerToast?.("Bonus allocation cancelled successfully.");

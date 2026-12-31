@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Icon } from '../Icon.jsx';
 import { PrimaryButton, SecondaryButton } from '../Buttons.jsx';
 import { createWfhRequest } from '../../services/wfoWfhStore.js';
+import { appConfirm } from '../../../../components/AppDialog.jsx';
 
 export const WfhRequestModal = ({ isOpen, onClose, currentUser, onTriggerToast }) => {
   const todayIso = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
@@ -54,8 +55,8 @@ export const WfhRequestModal = ({ isOpen, onClose, currentUser, onTriggerToast }
     }
   };
 
-  const handleReset = () => {
-    if (window.confirm("Reset all entered form fields?")) {
+  const handleReset = async () => {
+    if (await appConfirm("Reset all entered form fields?", { title: "Reset Form", confirmLabel: "Reset", destructive: true })) {
       setFormData(initialForm);
       setErrors({});
     }

@@ -74,8 +74,14 @@ class ShiftSwapReview(BaseModel):
     comment: str | None = None
 
 
-def _read_shift_meta(db: Session) -> dict[str, dict]:
-    org = db.scalars(select(Organization).order_by(Organization.created_at.asc())).first()
+def _read_shift_meta(db: Session, tenant_id: str | None) -> dict[str, dict]:
+    if not tenant_id:
+        return {}
+    org = db.scalars(
+        select(Organization)
+        .where(Organization.tenant_id == tenant_id)
+        .order_by(Organization.created_at.asc())
+    ).first()
     if not org:
         return {}
     cfg = json.loads(org.config_json or "{}")
@@ -83,8 +89,14 @@ def _read_shift_meta(db: Session) -> dict[str, dict]:
     return meta if isinstance(meta, dict) else {}
 
 
-def _write_shift_meta(db: Session, shift_id: str, data: dict) -> None:
-    org = db.scalars(select(Organization).order_by(Organization.created_at.asc())).first()
+def _write_shift_meta(db: Session, shift_id: str, data: dict, tenant_id: str | None) -> None:
+    if not tenant_id:
+        return
+    org = db.scalars(
+        select(Organization)
+        .where(Organization.tenant_id == tenant_id)
+        .order_by(Organization.created_at.asc())
+    ).first()
     if not org:
         return
     cfg = json.loads(org.config_json or "{}")
@@ -192,6 +204,7 @@ def _add_missing_predefined_shifts(db: Session, tenant_id: str) -> None:
                 "description": spec["description"],
                 "shiftType": spec["shiftType"],
             },
+            tenant_id,
         )
         existing_names.add(spec["name"].lower())
         existing_codes.add(spec["code"].upper())
@@ -236,7 +249,7 @@ def list_shifts(
     if not includeInactive:
         stmt = stmt.where(Shift.is_active == 1)
     rows = db.scalars(stmt.order_by(Shift.start_time.asc())).all()
-    meta_map = _read_shift_meta(db)
+    meta_map = _read_shift_meta(db, tenant_id)
     return {"count": len(rows), "data": [_serialize_shift(s, meta_map.get(s.id)) for s in rows]}
 
 
@@ -276,12 +289,12 @@ def create_shift(
         "description": payload.description.strip(),
         "shiftType": payload.shiftType.strip() or "Custom",
     }
-    _write_shift_meta(db, shift.id, meta)
+    _write_shift_meta(db, shift.id, meta, tenant_id)
     try:
         db.commit()
-    except IntegrityError as exc:
+    except IntegrityError:
         db.rollback()
-        raise AppError(status.HTTP_400_BAD_REQUEST, f"Shift code already exists: {exc.orig}")
+        raise AppError(status.HTTP_409_CONFLICT, "Shift name or code already exists.")
     return {"success": True, "id": shift.id, "data": _serialize_shift(shift, meta)}
 
 
@@ -319,9 +332,13 @@ def update_shift(
     if payload.shiftType is not None:
         meta_updates["shiftType"] = payload.shiftType.strip()
     if meta_updates:
-        _write_shift_meta(db, shift.id, meta_updates)
-    db.commit()
-    meta_map = _read_shift_meta(db)
+        _write_shift_meta(db, shift.id, meta_updates, tenant_id)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise AppError(status.HTTP_409_CONFLICT, "Shift name or code already exists.")
+    meta_map = _read_shift_meta(db, tenant_id)
     return {"success": True, "data": _serialize_shift(shift, meta_map.get(shift.id))}
 
 
@@ -359,7 +376,8 @@ def list_shift_assignments(
         stmt = stmt.where(ShiftAssignment.employee_id == target_id)
 
     rows = db.execute(stmt.order_by(ShiftAssignment.effective_date.desc())).all()
-    meta_map = _read_shift_meta(db)
+    from app.core.security import require_verified_tenant_context
+    meta_map = _read_shift_meta(db, require_verified_tenant_context(db, user))
     data = [
         {
             "id": a.id,
@@ -449,7 +467,7 @@ def _week_off_shift(db: Session, tenant_id: str) -> Shift:
 def _resolve_roster(db: Session, tenant_id: str, employee_ids: list[str], dates: list[str]) -> dict[str, dict[str, dict]]:
     shifts = db.scalars(select(Shift).where(Shift.tenant_id == tenant_id)).all()
     by_id = {s.id: s for s in shifts}
-    meta_map = _read_shift_meta(db)
+    meta_map = _read_shift_meta(db, tenant_id)
     default = next((s for s in shifts if s.code == "GEN" and s.is_active), None) or next(
         (s for s in shifts if s.is_active and s.code != WEEK_OFF_CODE), None
     )
@@ -763,6 +781,11 @@ def review_shift_swap(
     accessible_ids = set(get_leave_accessible_employee_ids(db, user) or [])
     if record.employee_id not in accessible_ids:
         raise AppError(status.HTTP_404_NOT_FOUND, "Shift swap request not found.")
+    if record.swap_with_id and record.swap_with_id not in accessible_ids:
+        raise AppError(
+            status.HTTP_403_FORBIDDEN,
+            "Swap colleague is outside your authorized team scope.",
+        )
     if record.employee_id == user.employee_id:
         raise AppError(status.HTTP_403_FORBIDDEN, "You cannot approve or reject your own shift swap request.")
     if record.status != "Pending":

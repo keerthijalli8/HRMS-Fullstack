@@ -27,9 +27,11 @@ from app.core.security import (
     require_hr,
     require_leadership,
     require_verified_tenant_context,
+    today_ist,
 )
 from app.deps import assert_permission, require_permission
 from app.models.core import (
+    AuditEvent,
     DashboardState,
     Department,
     Employee,
@@ -80,6 +82,17 @@ class LeaveReviewPayload(BaseModel):
 class LeaveDecisionPayload(BaseModel):
     comment: str | None = None
     reason: str | None = None
+
+
+class LeaveCancelRequestPayload(BaseModel):
+    reason: str | None = None
+
+
+class LeaveDateChangePayload(BaseModel):
+    startDate: str = Field(..., min_length=8)
+    endDate: str = Field(..., min_length=8)
+    days: float | None = None
+    reason: str = Field(..., min_length=2)
 
 
 MANAGER_APPROVAL_ROLES = {"SUPER_ADMIN", "ADMIN", "HR_ADMIN", "HR", "MANAGER"}
@@ -149,11 +162,64 @@ def _leave_quotas(db: Session, tenant_id: str | None) -> dict[str, float | None]
         bucket = leave_bucket(name)
         if bucket == "unpaid" or leave_type_name(name) != LEAVE_TYPE_NAMES[bucket] or name.strip().lower() == "paid leave":
             continue
+        raw_annual = policy.get("annual")
+        if raw_annual is None or str(raw_annual).strip() == "":
+            continue
         try:
-            quotas[bucket] = max(0.0, float(policy.get("annual") or 0))
+            quotas[bucket] = max(0.0, float(raw_annual))
         except (TypeError, ValueError):
             continue
     return quotas
+
+
+def _tenant_holiday_dates(db: Session, tenant_id: str | None) -> set[str]:
+    if not tenant_id or not isinstance(db, Session):
+        return set()
+    from app.models.core import Holiday
+
+    rows = db.scalars(select(Holiday.holiday_date).where(Holiday.tenant_id == tenant_id)).all()
+    return {str(h)[:10] for h in rows if h}
+
+
+def _compute_working_days(d1, d2, holiday_dates: set[str]) -> float:
+    from datetime import timedelta
+
+    count = 0
+    cur = d1
+    while cur <= d2:
+        if cur.weekday() < 5 and cur.isoformat() not in holiday_dates:
+            count += 1
+        cur += timedelta(days=1)
+    return float(count)
+
+
+def _resolve_authoritative_leave_days(
+    db: Session,
+    tenant_id: str | None,
+    d1,
+    d2,
+    requested_days: float | None = None,
+) -> float:
+    """Compute authoritative leave days (excluding weekends & tenant holidays).
+
+    Allows 0.5 day on a single working day. Never trusts client-supplied day counts
+    to under-report multi-day leave.
+    """
+    holidays = _tenant_holiday_dates(db, tenant_id)
+    working_days = _compute_working_days(d1, d2, holidays)
+    if working_days <= 0:
+        raise AppError(
+            status.HTTP_400_BAD_REQUEST,
+            "Selected date range contains no working days (only weekends or company holidays).",
+            {"code": "NO_WORKING_DAYS"},
+        )
+    if requested_days is not None:
+        req = float(requested_days)
+        if req <= 0:
+            raise AppError(status.HTTP_400_BAD_REQUEST, "Leave days must be positive.")
+        if d1 == d2 and req == 0.5 and working_days == 1.0:
+            return 0.5
+    return working_days
 
 
 def _tenant_of_employee(db: Session, employee_id: str) -> str | None:
@@ -166,13 +232,18 @@ def _tenant_of_employee(db: Session, employee_id: str) -> str | None:
     )
 
 
-def _calculate_balances(db: Session, employee_id: str) -> dict:
+def _calculate_balances(db: Session, employee_id: str, year: int | None = None) -> dict:
     quotas = _leave_quotas(db, _tenant_of_employee(db, employee_id))
     used = {bucket: 0.0 for bucket in quotas}
+    target_year = year if year is not None else datetime.now(timezone.utc).year
+    year_start = f"{target_year:04d}-01-01"
+    year_end = f"{target_year:04d}-12-31"
     rows = db.scalars(
         select(LeaveRequest).where(
             LeaveRequest.employee_id == employee_id,
             LeaveRequest.status.in_(["Approved", "Pending"]),
+            LeaveRequest.start_date >= year_start,
+            LeaveRequest.start_date <= year_end,
         )
     ).all()
     for r in rows:
@@ -674,9 +745,7 @@ def apply_leave(
 
     d1 = datetime.strptime(payload.startDate, "%Y-%m-%d").date()
     d2 = datetime.strptime(payload.endDate, "%Y-%m-%d").date()
-    days = float(payload.days) if payload.days is not None else float((d2 - d1).days + 1)
-    if days <= 0:
-        raise AppError(status.HTTP_400_BAD_REQUEST, "Leave days must be positive.")
+    days = _resolve_authoritative_leave_days(db, user.tenant_id, d1, d2, payload.days)
     target_emp = (
         payload.employeeId.strip()
         if payload.employeeId and (user.role or "").strip().upper() in HR_ROLES
@@ -687,7 +756,11 @@ def apply_leave(
         if target_emp not in accessible_ids:
             raise AppError(status.HTTP_403_FORBIDDEN, "Not allowed to apply leave for this employee.")
 
-    balance = _calculate_balances(db, target_emp)
+    bind = getattr(db, "bind", None)
+    if bind is not None and getattr(getattr(bind, "dialect", None), "name", None) == "postgresql":
+        db.scalars(select(Employee).where(Employee.id == target_emp).with_for_update()).first()
+
+    balance = _calculate_balances(db, target_emp, year=d1.year)
     available = balance[leave_bucket(payload.leaveType)]["available"]
     if available is not None and days > available:
         raise AppError(
@@ -735,7 +808,7 @@ def apply_leave(
         "success": True,
         "id": leave.id,
         "data": _serialize_leave(leave, emp.name if emp else None, emp.department if emp else None),
-        "balances": _calculate_balances(db, target_emp),
+        "balances": _calculate_balances(db, target_emp, year=d1.year),
     }
 
 
@@ -873,6 +946,287 @@ def withdraw_leave(
     }
 
 
+@router.post("/{leave_id}/cancel-request")
+def cancel_approved_leave(
+    leave_id: str,
+    payload: LeaveCancelRequestPayload | None = None,
+    user: CurrentUser = Depends(authenticate),
+    db: Session = Depends(get_db),
+):
+    """Employee-initiated cancellation for their own eligible Approved (or Pending) leave.
+
+    Balances are derived dynamically from Pending/Approved rows, so transitioning status
+    to Cancelled/Withdrawn restores balance atomically and idempotently (never twice).
+    """
+    employee_ids = get_leave_accessible_employee_ids(db, user)
+    stmt = select(LeaveRequest).where(LeaveRequest.id == leave_id)
+    if employee_ids is not None:
+        stmt = stmt.where(LeaveRequest.employee_id.in_(employee_ids))
+    leave = db.scalars(stmt).first()
+    if not leave:
+        raise AppError(status.HTTP_404_NOT_FOUND, "Leave request not found.")
+    if leave.employee_id != user.employee_id:
+        raise AppError(
+            status.HTTP_403_FORBIDDEN,
+            "You can only cancel your own leave request.",
+            {"code": "NOT_LEAVE_OWNER"},
+        )
+
+    # Idempotent replay guard: never double-cancel or double-restore balance
+    if leave.status in {"Cancelled", "Withdrawn"} and leave.reviewed_by == user.employee_id:
+        return {
+            "success": True,
+            "id": leave.id,
+            "status": leave.status,
+            "balances": _calculate_balances(db, leave.employee_id),
+        }
+
+    if leave.status not in {"Pending", "Approved"}:
+        raise AppError(
+            status.HTTP_409_CONFLICT,
+            f"Leave requests with status '{leave.status}' cannot be cancelled.",
+            {"code": "INVALID_LEAVE_STATUS"},
+        )
+
+    if leave.status == "Approved" and leave.end_date < today_ist():
+        raise AppError(
+            status.HTTP_400_BAD_REQUEST,
+            "Completed or past approved leave cannot be cancelled. Contact HR for adjustments.",
+            {"code": "LEAVE_ALREADY_COMPLETED"},
+        )
+
+    reason_text = ((payload.reason if payload else None) or "").strip()
+    next_status = "Withdrawn" if leave.status == "Pending" else "Cancelled"
+    previous_status = leave.status
+    leave.status = next_status
+    leave.reviewed_by = user.employee_id
+    leave.reviewed_at = _now_iso()
+    leave.review_comment = reason_text or (
+        "Withdrawn by employee." if next_status == "Withdrawn" else "Cancelled by employee."
+    )
+
+    employee = db.get(Employee, leave.employee_id)
+    employee_name = employee.name if employee else leave.employee_id
+    if isinstance(db, Session):
+        db.add(
+            AuditEvent(
+                id=f"AUD_{secrets.token_hex(4)}",
+                actor_id=user.employee_id,
+                actor_name=employee_name,
+                category="Leave",
+                action=f"leave.{next_status.lower()}_by_employee",
+                module="Leaves",
+                entity_type="LeaveRequest",
+                entity_id=leave.id,
+                summary=(
+                    f"{employee_name} {next_status.lower()} {previous_status.lower()} "
+                    f"{leave.leave_type} leave ({leave.start_date} to {leave.end_date})."
+                ),
+                details_json=json.dumps({
+                    "previousStatus": previous_status,
+                    "newStatus": next_status,
+                    "reason": leave.review_comment,
+                    "days": leave.days,
+                    "tenantId": user.tenant_id,
+                }),
+            )
+        )
+
+    msg = (
+        f"{employee_name} cancelled an approved {leave.leave_type} leave "
+        f"for {leave.start_date} to {leave.end_date}."
+        if next_status == "Cancelled"
+        else f"{employee_name} withdrew a {leave.leave_type} request for {leave.start_date} to {leave.end_date}."
+    )
+    for recipient_id in approver_ids(db, user.tenant_id, leave.employee_id, leave.id):
+        _add_leave_notification_once(
+            db,
+            leave_id=leave.id,
+            recipient_id=recipient_id,
+            event=f"{next_status.lower()}_by_employee",
+            title=f"Leave {next_status}: {employee_name}",
+            message=msg,
+            icon="x-circle",
+            meta={
+                "leaveId": leave.id,
+                "leaveType": leave.leave_type,
+                "employeeId": leave.employee_id,
+                "status": next_status,
+            },
+        )
+    db.commit()
+    return {
+        "success": True,
+        "id": leave.id,
+        "status": leave.status,
+        "data": _serialize_leave(leave, employee_name, employee.department if employee else None),
+        "balances": _calculate_balances(db, leave.employee_id),
+    }
+
+
+@router.post("/{leave_id}/date-change-request", status_code=status.HTTP_201_CREATED)
+def request_leave_date_change(
+    leave_id: str,
+    payload: LeaveDateChangePayload,
+    user: CurrentUser = Depends(authenticate),
+    db: Session = Depends(get_db),
+):
+    """Employee-initiated date-change request for an Approved leave.
+
+    Preserves the original Approved record and audit history, creating a new Pending
+    reapproval request after validating date range, overlap, and net balance.
+    """
+    employee_ids = get_leave_accessible_employee_ids(db, user)
+    stmt = select(LeaveRequest).where(LeaveRequest.id == leave_id)
+    if employee_ids is not None:
+        stmt = stmt.where(LeaveRequest.employee_id.in_(employee_ids))
+    leave = db.scalars(stmt).first()
+    if not leave:
+        raise AppError(status.HTTP_404_NOT_FOUND, "Leave request not found.")
+    if leave.employee_id != user.employee_id:
+        raise AppError(
+            status.HTTP_403_FORBIDDEN,
+            "You can only request a date change for your own leave request.",
+            {"code": "NOT_LEAVE_OWNER"},
+        )
+    if leave.status != "Approved":
+        raise AppError(
+            status.HTTP_409_CONFLICT,
+            "Date changes can only be requested for Approved leave requests.",
+            {"code": "INVALID_LEAVE_STATUS"},
+        )
+    if leave.end_date < today_ist():
+        raise AppError(
+            status.HTTP_400_BAD_REQUEST,
+            "Completed or past approved leave dates cannot be changed. Contact HR for adjustments.",
+            {"code": "LEAVE_ALREADY_COMPLETED"},
+        )
+
+    if not is_valid_iso_date(payload.startDate) or not is_valid_iso_date(payload.endDate):
+        raise AppError(status.HTTP_400_BAD_REQUEST, "startDate and endDate must be YYYY-MM-DD.")
+    if payload.endDate < payload.startDate:
+        raise AppError(status.HTTP_400_BAD_REQUEST, "endDate must be on or after startDate.")
+
+    d1 = datetime.strptime(payload.startDate, "%Y-%m-%d").date()
+    d2 = datetime.strptime(payload.endDate, "%Y-%m-%d").date()
+    days = _resolve_authoritative_leave_days(db, user.tenant_id, d1, d2, payload.days)
+
+    if (
+        payload.startDate == leave.start_date
+        and payload.endDate == leave.end_date
+        and abs(days - float(leave.days)) < 1e-6
+    ):
+        raise AppError(
+            status.HTTP_400_BAD_REQUEST,
+            "New dates must differ from the current approved leave dates.",
+            {"code": "NO_DATE_CHANGE"},
+        )
+
+    # Check overlapping Pending/Approved requests excluding the original leave being replaced
+    overlap = db.scalars(
+        select(LeaveRequest).where(
+            LeaveRequest.employee_id == user.employee_id,
+            LeaveRequest.id != leave.id,
+            LeaveRequest.status.in_(["Approved", "Pending"]),
+            LeaveRequest.start_date <= payload.endDate,
+            LeaveRequest.end_date >= payload.startDate,
+        )
+    ).first()
+    if overlap:
+        raise AppError(
+            status.HTTP_409_CONFLICT,
+            f"Requested dates overlap with existing {overlap.status.lower()} leave ({overlap.start_date} to {overlap.end_date}).",
+            {"code": "LEAVE_OVERLAP"},
+        )
+
+    # Validate net balance without double-deducting the original leave in the same year
+    bucket = leave_bucket(leave.leave_type)
+    balance = _calculate_balances(db, user.employee_id, year=d1.year)
+    available = balance[bucket]["available"]
+    if available is not None:
+        orig_year = int(leave.start_date[:4]) if leave.start_date and len(leave.start_date) >= 4 else d1.year
+        credit_back = float(leave.days) if orig_year == d1.year else 0.0
+        effective_available = float(available) + credit_back
+        if days > effective_available:
+            raise AppError(
+                status.HTTP_400_BAD_REQUEST,
+                f"Requested date change exceeds available balance ({effective_available} days available).",
+                {"code": "INSUFFICIENT_LEAVE_BALANCE"},
+            )
+
+    reason_text = payload.reason.strip()
+    change_id = f"LEV_{secrets.token_hex(4)}"
+    change_req = LeaveRequest(
+        id=change_id,
+        employee_id=user.employee_id,
+        leave_type=leave.leave_type,
+        start_date=payload.startDate,
+        end_date=payload.endDate,
+        days=days,
+        reason=f"[Date Change for {leave.id}: {leave.start_date} to {leave.end_date}] {reason_text}",
+        status="Pending",
+        created_at=_now_iso(),
+    )
+    db.add(change_req)
+
+    employee = db.get(Employee, user.employee_id)
+    employee_name = employee.name if employee else user.employee_id
+    if isinstance(db, Session):
+        db.add(
+            AuditEvent(
+                id=f"AUD_{secrets.token_hex(4)}",
+                actor_id=user.employee_id,
+                actor_name=employee_name,
+                category="Leave",
+                action="leave.date_change_requested",
+                module="Leaves",
+                entity_type="LeaveRequest",
+                entity_id=leave.id,
+                summary=(
+                    f"{employee_name} requested date change for {leave.leave_type} ({leave.id}) "
+                    f"from {leave.start_date}–{leave.end_date} to {payload.startDate}–{payload.endDate}."
+                ),
+                details_json=json.dumps({
+                    "originalLeaveId": leave.id,
+                    "changeRequestId": change_id,
+                    "originalDates": {"startDate": leave.start_date, "endDate": leave.end_date, "days": leave.days},
+                    "requestedDates": {"startDate": payload.startDate, "endDate": payload.endDate, "days": days},
+                    "reason": reason_text,
+                    "tenantId": user.tenant_id,
+                }),
+            )
+        )
+
+    for recipient_id in approver_ids(db, user.tenant_id, user.employee_id, leave.id):
+        _add_leave_notification_once(
+            db,
+            leave_id=change_id,
+            recipient_id=recipient_id,
+            event="date_change_requested",
+            title=f"Leave Date Change Request: {employee_name}",
+            message=(
+                f"{employee_name} requested changing approved {leave.leave_type} ({leave.id}) "
+                f"from {leave.start_date} to {leave.end_date} → {payload.startDate} to {payload.endDate}."
+            ),
+            icon="calendar",
+            meta={
+                "leaveId": change_id,
+                "originalLeaveId": leave.id,
+                "leaveType": leave.leave_type,
+                "employeeId": user.employee_id,
+                "status": "Pending",
+            },
+        )
+    db.commit()
+    return {
+        "success": True,
+        "id": change_id,
+        "originalLeaveId": leave.id,
+        "data": _serialize_leave(change_req, employee_name, employee.department if employee else None),
+        "balances": _calculate_balances(db, user.employee_id),
+    }
+
+
 @router.patch("/{leave_id}")
 def update_leave(
     leave_id: str,
@@ -895,20 +1249,38 @@ def update_leave(
     if next_end < next_start:
         raise AppError(status.HTTP_400_BAD_REQUEST, "endDate must be on or after startDate.")
 
+    d1 = datetime.strptime(next_start, "%Y-%m-%d").date()
+    d2 = datetime.strptime(next_end, "%Y-%m-%d").date()
+    span_days = float((d2 - d1).days + 1)
+
     if payload.leaveType is not None:
         leave.leave_type = leave_type_name(payload.leaveType)
     leave.start_date = next_start
     leave.end_date = next_end
     if payload.days is not None:
-        leave.days = float(payload.days)
+        req_days = float(payload.days)
+        if req_days <= 0 or not (req_days == span_days or (d1 == d2 and req_days == 0.5)):
+            raise AppError(
+                status.HTTP_400_BAD_REQUEST,
+                f"Leave days ({req_days}) must match the selected date range ({span_days} days).",
+                {"code": "INVALID_LEAVE_DAYS"},
+            )
+        leave.days = req_days
     elif payload.startDate is not None or payload.endDate is not None:
-        d1 = datetime.strptime(next_start, "%Y-%m-%d").date()
-        d2 = datetime.strptime(next_end, "%Y-%m-%d").date()
-        leave.days = float((d2 - d1).days + 1)
+        leave.days = span_days
     if payload.reason is not None:
         leave.reason = payload.reason.strip()
     if payload.status is not None:
-        leave.status = payload.status.strip().title()
+        next_status = payload.status.strip().title()
+        if next_status not in {"Pending", "Approved", "Rejected", "Withdrawn"}:
+            raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid leave status.")
+        if next_status != leave.status and leave.employee_id == user.employee_id:
+            raise AppError(
+                status.HTTP_403_FORBIDDEN,
+                "You cannot change the approval status of your own leave request.",
+                {"code": "SELF_APPROVAL_FORBIDDEN"},
+            )
+        leave.status = next_status
 
     db.commit()
     emp = db.get(Employee, leave.employee_id)

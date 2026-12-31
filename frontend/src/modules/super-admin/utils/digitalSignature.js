@@ -1,3 +1,5 @@
+import { appAlert } from "../../../components/AppDialog.jsx";
+
 const PROFILE_STORAGE_KEY = "superAdminProfile";
 
 const readProfile = () => {
@@ -35,12 +37,12 @@ export const requireSuperAdminAuthorization = () => {
     authorization = getSuperAdminAuthorization();
   } catch (error) {
     console.error("Unable to read the Super Admin profile for authorization.", error);
-    window.alert("Unable to read your Super Admin profile. Please review Profile settings and try again.");
+    appAlert("Unable to read your Super Admin profile. Please review Profile settings and try again.", "Profile Error");
     return null;
   }
 
   if (!authorization.configured) {
-    window.alert("Please configure and save your digital signature in Super Admin Profile before downloading this file.");
+    appAlert("Please configure and save your digital signature in Super Admin Profile before downloading this file.", "Signature Required");
     return null;
   }
 
@@ -85,7 +87,7 @@ export const downloadAuthorizedCsv = (filename, reportCsv) => {
     return true;
   } catch (error) {
     console.error("Unable to download the authorized CSV file.", error);
-    window.alert("Unable to download this authorized file. Please try again.");
+    appAlert("Unable to download this authorized file. Please try again.", "Download Error");
     return false;
   }
 };

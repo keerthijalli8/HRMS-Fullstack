@@ -63,24 +63,14 @@ export async function getDeviceGPSLocation(offsetOrOptions = 0, workModeArg = 'O
     highAccuracy: opts.highAccuracy ?? true,
     simulatedOffset: opts.simulatedOffset ?? 45,
     timeoutMs: opts.timeoutMs ?? 8000,
-    allowFallback: true,
+    allowFallback: false,
   });
 }
 
-export function getFallbackLocationForMode(workMode = 'Office', offsetMeters = 45, reason = '') {
-  return buildFallbackGpsLocation({
-    workMode,
-    officeKey: 'hyderabad',
-    offsetMeters,
-    reason,
-  });
+export function getFallbackLocationForMode() {
+  throw new Error('Simulated fallback GPS coordinates are disabled. Enable live device location and try again.');
 }
 
-export function getDefaultCampusLocation(offsetMeters = 45, reason = '') {
-  return buildFallbackGpsLocation({
-    workMode: 'Office',
-    officeKey: 'hyderabad',
-    offsetMeters,
-    reason: reason || 'Default Campus GPS fallback',
-  });
+export function getDefaultCampusLocation() {
+  throw new Error('Simulated fallback GPS coordinates are disabled. Enable live device location and try again.');
 }

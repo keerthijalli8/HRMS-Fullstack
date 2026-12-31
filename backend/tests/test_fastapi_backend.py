@@ -285,7 +285,7 @@ def test_v1_and_compat_hrms_flow(client: TestClient):
         },
     )
     # EMP-1187 is supplied by the test seed; creation must reject the duplicate.
-    assert emp.status_code == 400
+    assert emp.status_code == 409
 
     # Employee creates leave request & HR approves
     lv = client.post(
@@ -319,10 +319,11 @@ def test_v1_and_compat_hrms_flow(client: TestClient):
     assert off.status_code == 201
 
     # State endpoint compatibility
+    office_loc = {"latitude": 17.4435, "longitude": 78.3772}
     put_state = client.put(
         "/api/state/hrms_work_mode_settings_v1",
         headers={"Authorization": f"Bearer {hr_token}"},
-        json={"value": '{"primaryOffice":{"name":"Technomold"}}'},
+        json={"value": '{"primaryOffice":{"name":"Technomold","latitude":17.4435,"longitude":78.3772,"geofenceRadiusMeters":250}}'},
     )
     assert put_state.status_code == 200
 
@@ -337,7 +338,7 @@ def test_v1_and_compat_hrms_flow(client: TestClient):
     att_in = client.post(
         "/api/hrms/attendance",
         headers={"Authorization": f"Bearer {emp_token}"},
-        json={"workDate": today_str, "checkIn": "09:30:00", "workMode": "office"},
+        json={"workDate": today_str, "checkIn": "09:30:00", "workMode": "office", "location": office_loc},
     )
     assert att_in.status_code == 201
     att_id = att_in.json()["id"]
@@ -631,7 +632,13 @@ def test_step1_extended_and_step2_v1_endpoints(client: TestClient):
 
     from app.core.security import today_ist
     today_str = today_ist()
-    assert client.post("/api/v1/attendance/punch-in", headers=emp_headers, json={"workDate": today_str}).status_code == 201
+    client.put(
+        "/api/state/hrms_work_mode_settings_v1",
+        headers=admin_headers,
+        json={"value": '{"primaryOffice":{"name":"Technomold HQ","latitude":17.4435,"longitude":78.3772,"geofenceRadiusMeters":250}}'},
+    )
+    office_loc = {"latitude": 17.4435, "longitude": 78.3772}
+    assert client.post("/api/v1/attendance/punch-in", headers=emp_headers, json={"workDate": today_str, "location": office_loc}).status_code == 201
     assert client.post("/api/v1/attendance/punch-out", headers=emp_headers, json={"workDate": today_str}).status_code == 200
     assert client.get("/api/v1/attendance", headers=emp_headers).json()["count"] >= 1
 
@@ -651,7 +658,7 @@ def test_step1_extended_and_step2_v1_endpoints(client: TestClient):
     lv_res = client.post(
         "/api/v1/leaves",
         headers=emp_headers,
-        json={"leaveType": "Casual Leave", "startDate": "2026-12-20", "endDate": "2026-12-21", "days": 2, "reason": "Family trip"},
+        json={"leaveType": "Casual Leave", "startDate": "2026-12-21", "endDate": "2026-12-22", "days": 2, "reason": "Family trip"},
     )
     assert lv_res.status_code == 201
     lv_id = lv_res.json()["id"]
@@ -950,10 +957,16 @@ def test_attendance_authorization_and_filtering(client: TestClient):
     hr_headers = {"Authorization": f"Bearer {hr_login.json()['accessToken']}"}
 
     # Seed distinct attendance dates for Employee A (EMP-9004), Employee B (EMP-1187), and HR (HR-9002)
-    assert client.post("/api/v1/attendance/punch-in", headers=emp_a_headers, json={"workDate": "2026-11-10"}).status_code == 201
-    assert client.post("/api/v1/attendance/punch-in", headers=emp_a_headers, json={"workDate": "2026-11-20"}).status_code == 201
-    assert client.post("/api/v1/attendance/punch-in", headers=emp_b_headers, json={"workDate": "2026-11-15"}).status_code == 201
-    assert client.post("/api/v1/attendance/punch-in", headers=hr_headers, json={"workDate": "2026-11-18"}).status_code == 201
+    client.put(
+        "/api/state/hrms_work_mode_settings_v1",
+        headers=hr_headers,
+        json={"value": '{"primaryOffice":{"name":"Technomold HQ","latitude":17.4435,"longitude":78.3772,"geofenceRadiusMeters":250}}'},
+    )
+    office_loc = {"latitude": 17.4435, "longitude": 78.3772}
+    assert client.post("/api/v1/attendance/punch-in", headers=emp_a_headers, json={"workDate": "2026-11-10", "location": office_loc}).status_code == 201
+    assert client.post("/api/v1/attendance/punch-in", headers=emp_a_headers, json={"workDate": "2026-11-20", "location": office_loc}).status_code == 201
+    assert client.post("/api/v1/attendance/punch-in", headers=emp_b_headers, json={"workDate": "2026-11-15", "location": office_loc}).status_code == 201
+    assert client.post("/api/v1/attendance/punch-in", headers=hr_headers, json={"workDate": "2026-11-18", "location": office_loc}).status_code == 201
 
     # 1. Employee A retrieves own attendance (no employeeId, exact employeeId, case-insensitive employeeId)
     own_default = client.get("/api/v1/attendance", headers=emp_a_headers)
@@ -1038,11 +1051,24 @@ def test_multi_employee_attendance_and_state_isolation(client: TestClient):
 
     work_date = "2026-12-02"
 
+    # Seed authoritative office geofence for tenant via HR
+    hr_geo_login = client.post(
+        "/api/v1/auth/login",
+        json={"identifier": "hr.admin@company.in", "password": "Admin@123"},
+    )
+    assert hr_geo_login.status_code == 200
+    client.put(
+        "/api/state/hrms_work_mode_settings_v1",
+        headers={"Authorization": f"Bearer {hr_geo_login.json()['accessToken']}"},
+        json={"value": '{"primaryOffice":{"name":"Technomold HQ","latitude":17.4435,"longitude":78.3772,"geofenceRadiusMeters":250}}'},
+    )
+
     # Employee 1 checks in & checks out via /api/hrms/attendance
+    office_loc = {"latitude": 17.4435, "longitude": 78.3772}
     p1_in = client.post(
         "/api/hrms/attendance",
         headers=emp1_headers,
-        json={"workDate": work_date, "checkIn": "09:10:00", "workMode": "office"},
+        json={"workDate": work_date, "checkIn": "09:10:00", "workMode": "office", "location": office_loc},
     )
     assert p1_in.status_code == 201
     p1_out = client.post(
@@ -1082,7 +1108,7 @@ def test_multi_employee_attendance_and_state_isolation(client: TestClient):
     p2_in = client.post(
         "/api/hrms/attendance",
         headers=emp2_headers,
-        json={"employeeId": "EMP-9004", "workDate": work_date, "checkIn": "10:15:00", "checkOut": "19:20:00"},
+        json={"employeeId": "EMP-9004", "workDate": work_date, "checkIn": "10:15:00", "checkOut": "19:20:00", "location": office_loc},
     )
     assert p2_in.status_code == 201
 
@@ -1143,8 +1169,13 @@ def test_cross_dashboard_sync_and_rbac_across_all_portals(client: TestClient):
     empb_h = h("EMP-B", "empb@technomold.in", "EMPLOYEE")
 
     # Test 1 & Test 2: Employee A checks in via /v1/attendance/punch-in -> reflected in HR, Admin, Manager, Team Lead; blocked for Employee B
+    client.put(
+        "/api/state/hrms_work_mode_settings_v1",
+        headers=hr_h,
+        json={"value": '{"primaryOffice":{"name":"Technomold HQ","latitude":17.4435,"longitude":78.3772,"geofenceRadiusMeters":250}}'},
+    )
     work_date = "2026-12-03"
-    pin = client.post("/api/v1/attendance/punch-in", headers=empa_h, json={"workDate": work_date, "workMode": "office"})
+    pin = client.post("/api/v1/attendance/punch-in", headers=empa_h, json={"workDate": work_date, "workMode": "office", "location": {"latitude": 17.4435, "longitude": 78.3772}})
     assert pin.status_code == 201
 
     for portal_name, portal_headers in [("HR", hr_h), ("Admin", adm_h), ("Manager", mgr_h), ("Team Lead", tl_h)]:
@@ -1272,10 +1303,11 @@ def test_pending_superadmin_admin_workspace_modules(client: TestClient):
     assert client.put(f"/api/v1/platform/plans/{pln['id']}", headers=sa_h, json={"name": "CustomScale", "price": 549, "status": "Active"}).status_code == 200
     assert client.delete(f"/api/v1/platform/plans/{pln['id']}", headers=sa_h).status_code == 200
 
-    val_ok = client.post("/api/v1/platform/validate-license", headers=adm_h, json={"licenseKey": "TMHR-TECH-2026-IND1-0001"})
+    val_ok = client.post("/api/v1/platform/validate-license", headers=sa_h, json={"licenseKey": "TMHR-TECH-2026-IND1-0001"})
     assert val_ok.status_code == 200 and val_ok.json()["valid"] is True
-    val_bad = client.post("/api/v1/platform/validate-license", headers=adm_h, json={"licenseKey": "INVALID-KEY"})
-    assert val_bad.status_code == 200 and val_bad.json()["valid"] is False
+    # AUD-P1-11: non-matching / unknown key returns non-enumerating 404
+    val_bad = client.post("/api/v1/platform/validate-license", headers=sa_h, json={"licenseKey": "INVALID-KEY"})
+    assert val_bad.status_code == 404
 
     sub = client.post("/api/v1/platform/subscription-requests", headers=adm_h, json={"company": "Technomold", "contactPerson": "Admin", "email": "adm20@technomold.in", "phone": "9876543210", "address": "Hyderabad", "employees": 25, "plan": "Enterprise", "billing": "Annual", "perEmployeeRate": 3499, "amount": 87475}).json()
     assert sub["id"].startswith("REQ-")

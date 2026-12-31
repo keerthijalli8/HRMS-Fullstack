@@ -14,9 +14,15 @@ from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.attendance_gps import apply_punch_locations, resolve_record_locations
+from app.core.attendance_gps import (
+    apply_punch_locations,
+    enforce_office_geofence,
+    normalize_work_mode,
+    resolve_record_locations,
+)
 from app.core.config import settings
 from app.core.database import get_db, ping_db
+from app.routers.v1.employees import _normalize_system_role
 from app.routers.v1.leaves import _notify_leave_applicants, _notify_leave_decision
 from app.services.restrictions_service import get_checkin_eligibility
 from app.core.security import (
@@ -33,6 +39,7 @@ from app.core.security import (
     query_formatted_actions,
     require_hr,
     require_leadership,
+    require_verified_tenant_context,
     require_roles,
     require_tenant_context,
     require_verified_tenant_context,
@@ -182,21 +189,41 @@ def health(db: Session = Depends(get_db)):
 
 @router.get("/overview")
 def overview(_user: CurrentUser = Depends(authenticate), db: Session = Depends(get_db)):
+    tenant_id = require_verified_tenant_context(db, _user)
     return {
         "database": "postgres" if settings.is_postgres else "sqlite",
         "counts": {
             "employees": db.scalar(
-                select(func.count()).select_from(Employee).where(Employee.is_active == 1)
+                select(func.count())
+                .select_from(Employee)
+                .join(Employee.organization)
+                .where(Employee.is_active == 1, Organization.tenant_id == tenant_id)
             )
             or 0,
-            "departments": db.scalar(select(func.count()).select_from(Department)) or 0,
+            "departments": db.scalar(
+                select(func.count()).select_from(Department).where(Department.tenant_id == tenant_id)
+            )
+            or 0,
             "pendingLeaves": db.scalar(
-                select(func.count()).select_from(LeaveRequest).where(LeaveRequest.status == "Pending")
+                select(func.count())
+                .select_from(LeaveRequest)
+                .join(Employee, LeaveRequest.employee_id == Employee.id)
+                .join(Employee.organization)
+                .where(LeaveRequest.status == "Pending", Organization.tenant_id == tenant_id)
             )
             or 0,
-            "holidays": db.scalar(select(func.count()).select_from(Holiday)) or 0,
-            "announcements": db.scalar(select(func.count()).select_from(Announcement)) or 0,
-            "persistedKeys": db.scalar(select(func.count()).select_from(DashboardState)) or 0,
+            "holidays": db.scalar(
+                select(func.count()).select_from(Holiday).where(Holiday.tenant_id == tenant_id)
+            )
+            or 0,
+            "announcements": db.scalar(
+                select(func.count()).select_from(Announcement).where(Announcement.tenant_id == tenant_id)
+            )
+            or 0,
+            "persistedKeys": db.scalar(
+                select(func.count()).select_from(DashboardState).where(DashboardState.tenant_id == tenant_id)
+            )
+            or 0,
         },
     }
 
@@ -219,6 +246,16 @@ def get_employees(user: CurrentUser = Depends(authenticate), db: Session = Depen
     return {"count": len(data), "data": data}
 
 
+async def _parse_json_object(request: Request) -> dict[str, Any]:
+    try:
+        body = await request.json()
+    except (json.JSONDecodeError, ValueError):
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid JSON request body.")
+    if not isinstance(body, dict):
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid JSON request body.")
+    return body
+
+
 @router.post("/employees", status_code=status.HTTP_201_CREATED)
 async def post_employee(
     request: Request,
@@ -226,12 +263,17 @@ async def post_employee(
     db: Session = Depends(get_db),
 ):
     organization_id = _creation_organization_id(user)
-    body = await request.json()
+    try:
+        body = await request.json()
+    except (json.JSONDecodeError, ValueError):
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid JSON request body.")
+    if not isinstance(body, dict):
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid JSON request body.")
     name = _clean(body.get("name"))
     work_email = _clean(body.get("workEmail")).lower()
     department = _clean(body.get("department"))
     designation = _clean(body.get("designation"))
-    role = _clean(body.get("role")) or "EMPLOYEE"
+    role = _normalize_system_role(_clean(body.get("role")) or "EMPLOYEE", user)
     emp_id = _clean(body.get("id")) or f"EMP-{secrets.randbelow(8000) + 2000}"
 
     if not name or not work_email or not department or not designation:
@@ -255,9 +297,9 @@ async def post_employee(
     )
     try:
         db.commit()
-    except IntegrityError as exc:
+    except IntegrityError:
         db.rollback()
-        raise AppError(status.HTTP_400_BAD_REQUEST, str(exc.orig))
+        raise AppError(status.HTTP_409_CONFLICT, "An employee with this ID or email already exists.")
 
     return {"success": True, "id": emp_id}
 
@@ -308,7 +350,7 @@ async def create_suspension(
     actor: CurrentUser = Depends(require_roles("ADMIN")),
     db: Session = Depends(get_db),
 ):
-    body = await request.json()
+    body = await _parse_json_object(request)
     employee_id = _clean(body.get("employeeId"))
     confirm_employee_id = _clean(body.get("confirmEmployeeId"))
     action_type = _clean(body.get("actionType"))
@@ -480,7 +522,7 @@ async def submit_cancellation_request(
     if action["effective_status"] not in ("SCHEDULED", "SUSPENDED", "TERMINATED"):
         raise AppError(status.HTTP_409_CONFLICT, "This action is no longer eligible for cancellation.")
 
-    body = await request.json()
+    body = await _parse_json_object(request)
     reason = _clean(body.get("reason"))
     remarks = _clean(body.get("remarks"))
     if not reason or len(reason) > 500:
@@ -573,7 +615,7 @@ async def review_approval_request(
     actor: CurrentUser = Depends(require_roles("ADMIN")),
     db: Session = Depends(get_db),
 ):
-    body = await request.json()
+    body = await _parse_json_object(request)
     decision = _clean(body.get("decision"))
     review_reason = _clean(body.get("reviewReason"))
 
@@ -654,7 +696,12 @@ def withdraw_approval_request(
 
 @router.get("/departments")
 def get_departments(_user: CurrentUser = Depends(authenticate), db: Session = Depends(get_db)):
-    rows = db.scalars(select(Department).order_by(Department.name.asc())).all()
+    tenant_id = require_verified_tenant_context(db, _user)
+    rows = db.scalars(
+        select(Department)
+        .where(Department.tenant_id == tenant_id)
+        .order_by(Department.name.asc())
+    ).all()
     data = [
         {
             "id": d.id,
@@ -675,7 +722,12 @@ async def post_department(
     _user: CurrentUser = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
-    body = await request.json()
+    try:
+        body = await request.json()
+    except (json.JSONDecodeError, ValueError):
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid JSON request body.")
+    if not isinstance(body, dict):
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid JSON request body.")
     name = _clean(body.get("name"))
     code = _clean(body.get("code"))
     if not name or not code:
@@ -695,9 +747,9 @@ async def post_department(
     )
     try:
         db.commit()
-    except IntegrityError as exc:
+    except IntegrityError:
         db.rollback()
-        raise AppError(status.HTTP_400_BAD_REQUEST, str(exc.orig))
+        raise AppError(status.HTTP_409_CONFLICT, "A department with this name or code already exists.")
     return {"success": True, "id": dept_id}
 
 
@@ -708,10 +760,16 @@ async def patch_department(
     _user: CurrentUser = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
+    tenant_id = require_verified_tenant_context(db, _user)
     dept = db.get(Department, dept_id)
-    if not dept:
+    if not dept or dept.tenant_id != tenant_id:
         raise AppError(status.HTTP_404_NOT_FOUND, "Department not found.")
-    body = await request.json()
+    try:
+        body = await request.json()
+    except (json.JSONDecodeError, ValueError):
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid JSON request body.")
+    if not isinstance(body, dict):
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid JSON request body.")
     if body.get("name") is not None:
         dept.name = _clean(body.get("name")) or dept.name
     if body.get("code") is not None:
@@ -724,7 +782,11 @@ async def patch_department(
         dept.status = _clean(body.get("status")) or dept.status
     if body.get("managerId") is not None:
         dept.manager_id = body.get("managerId") or None
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise AppError(status.HTTP_409_CONFLICT, "A department with this name or code already exists.")
     return {"success": True, "id": dept.id}
 
 
@@ -734,8 +796,9 @@ def delete_compat_department(
     _user: CurrentUser = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
+    tenant_id = require_verified_tenant_context(db, _user)
     dept = db.get(Department, dept_id)
-    if not dept:
+    if not dept or dept.tenant_id != tenant_id:
         raise AppError(status.HTTP_404_NOT_FOUND, "Department not found.")
     db.delete(dept)
     db.commit()
@@ -838,8 +901,8 @@ async def post_attendance(
     user: CurrentUser = Depends(authenticate),
     db: Session = Depends(get_db),
 ):
-    _tenant_id_for_user(user)
-    body = await request.json()
+    tenant_id = _tenant_id_for_user(user)
+    body = await _parse_json_object(request)
     current_date = today_ist()
     date_str = _clean(body.get("workDate")) or current_date
     if not is_valid_iso_date(date_str):
@@ -885,6 +948,18 @@ async def post_attendance(
     explicit_out_loc = body.get("checkOutLocation") if isinstance(body.get("checkOutLocation"), dict) else None
     is_check_out_punch = bool(body.get("checkOut"))
     is_check_in_punch = bool(body.get("checkIn")) and not is_check_out_punch
+    effective_work_mode = normalize_work_mode(
+        body.get("workMode") if body.get("workMode") is not None else (existing.work_mode if existing else "office")
+    )
+    server_geofence = None
+    if is_check_in_punch or (bool(body.get("checkIn")) and not (existing and existing.check_in)):
+        server_geofence = enforce_office_geofence(
+            db,
+            tenant_id,
+            effective_work_mode,
+            incoming_loc,
+            explicit_check_in=explicit_in_loc,
+        )
 
     if existing:
         if body.get("checkIn") and not existing.check_in:
@@ -892,7 +967,7 @@ async def post_attendance(
         if body.get("checkOut"):
             existing.check_out = body.get("checkOut")
         if body.get("workMode"):
-            existing.work_mode = str(body.get("workMode"))
+            existing.work_mode = effective_work_mode
         if body.get("status"):
             existing.status = str(body.get("status"))
         if body.get("notes") is not None:
@@ -911,6 +986,7 @@ async def post_attendance(
             explicit_check_out=explicit_out_loc,
             is_check_in=is_check_in_punch,
             is_check_out=is_check_out_punch,
+            server_geofence=server_geofence,
         )
         db.commit()
         check_in_loc, check_out_loc, unified_loc = resolve_record_locations(existing)
@@ -930,7 +1006,7 @@ async def post_attendance(
         work_date=date_str,
         check_in=body.get("checkIn"),
         check_out=body.get("checkOut"),
-        work_mode=body.get("workMode") or "office",
+        work_mode=effective_work_mode,
         status=body.get("status") or "Present",
         notes=body.get("notes"),
     )
@@ -941,6 +1017,7 @@ async def post_attendance(
         explicit_check_out=explicit_out_loc,
         is_check_in=is_check_in_punch or bool(body.get("checkIn")),
         is_check_out=is_check_out_punch,
+        server_geofence=server_geofence,
     )
     db.add(new_rec)
     db.commit()
@@ -1007,7 +1084,7 @@ async def post_leave(
     db: Session = Depends(get_db),
 ):
     require_verified_tenant_context(db, user)
-    body = await request.json()
+    body = await _parse_json_object(request)
     leave_type = _clean(body.get("leaveType"))
     start_date = _clean(body.get("startDate"))
     end_date = _clean(body.get("endDate"))
@@ -1015,6 +1092,33 @@ async def post_leave(
         raise AppError(status.HTTP_400_BAD_REQUEST, "leaveType, startDate, and endDate are required.")
     if not is_valid_iso_date(start_date) or not is_valid_iso_date(end_date) or end_date < start_date:
         raise AppError(status.HTTP_400_BAD_REQUEST, "Valid leave dates are required.")
+    from app.routers.v1.leaves import (
+        _calculate_balances,
+        _resolve_authoritative_leave_days,
+        leave_bucket,
+    )
+    d1 = datetime.strptime(start_date, "%Y-%m-%d").date()
+    d2 = datetime.strptime(end_date, "%Y-%m-%d").date()
+    raw_days = body.get("days")
+    days = _resolve_authoritative_leave_days(
+        db,
+        user.tenant_id,
+        d1,
+        d2,
+        float(raw_days) if raw_days is not None else None,
+    )
+
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        db.scalars(select(Employee).where(Employee.id == user.employee_id).with_for_update()).first()
+    balance = _calculate_balances(db, user.employee_id, year=d1.year)
+    available = balance[leave_bucket(leave_type)]["available"]
+    if available is not None and days > available:
+        raise AppError(
+            status.HTTP_400_BAD_REQUEST,
+            f"Requested leave exceeds the available balance ({available} days available).",
+            {"code": "INSUFFICIENT_LEAVE_BALANCE"},
+        )
+
     overlap = db.scalars(
         select(LeaveRequest).where(
             LeaveRequest.employee_id == user.employee_id,
@@ -1033,7 +1137,7 @@ async def post_leave(
         leave_type=leave_type,
         start_date=start_date,
         end_date=end_date,
-        days=float(body.get("days", 1)),
+        days=days,
         reason=body.get("reason") or "",
         status="Pending",
     )
@@ -1056,7 +1160,7 @@ async def patch_leave(
     user: CurrentUser = Depends(require_leadership),
     db: Session = Depends(get_db),
 ):
-    body = await request.json()
+    body = await _parse_json_object(request)
     next_status = _clean(body.get("status"))
     if next_status not in ("Pending", "Approved", "Rejected"):
         raise AppError(
@@ -1096,7 +1200,13 @@ async def patch_leave(
 
 @router.get("/announcements")
 def get_announcements(_user: CurrentUser = Depends(authenticate), db: Session = Depends(get_db)):
-    rows = db.scalars(select(Announcement).order_by(Announcement.created_at.desc()).limit(100)).all()
+    tenant_id = require_verified_tenant_context(db, _user)
+    rows = db.scalars(
+        select(Announcement)
+        .where(Announcement.tenant_id == tenant_id)
+        .order_by(Announcement.created_at.desc())
+        .limit(100)
+    ).all()
     data = [
         {
             "id": a.id,
@@ -1118,7 +1228,8 @@ async def post_announcement(
     user: CurrentUser = Depends(require_leadership),
     db: Session = Depends(get_db),
 ):
-    body = await request.json()
+    tenant_id = require_verified_tenant_context(db, user)
+    body = await _parse_json_object(request)
     title = _clean(body.get("title"))
     message = _clean(body.get("message"))
     if not title or not message:
@@ -1128,6 +1239,7 @@ async def post_announcement(
     db.add(
         Announcement(
             id=ann_id,
+            tenant_id=tenant_id,
             title=title,
             message=message,
             audience=_clean(body.get("audience")) or "ALL",
@@ -1141,7 +1253,12 @@ async def post_announcement(
 
 @router.get("/holidays")
 def get_holidays(_user: CurrentUser = Depends(authenticate), db: Session = Depends(get_db)):
-    rows = db.scalars(select(Holiday).order_by(Holiday.holiday_date.asc())).all()
+    tenant_id = require_verified_tenant_context(db, _user)
+    rows = db.scalars(
+        select(Holiday)
+        .where(Holiday.tenant_id == tenant_id)
+        .order_by(Holiday.holiday_date.asc())
+    ).all()
     data = [
         {
             "id": h.id,
@@ -1162,7 +1279,8 @@ async def post_holiday(
     _user: CurrentUser = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
-    body = await request.json()
+    tenant_id = require_verified_tenant_context(db, _user)
+    body = await _parse_json_object(request)
     title = _clean(body.get("title"))
     holiday_date = _clean(body.get("holidayDate"))
     if not title or not holiday_date:
@@ -1172,6 +1290,7 @@ async def post_holiday(
     db.add(
         Holiday(
             id=hol_id,
+            tenant_id=tenant_id,
             title=title,
             holiday_date=holiday_date,
             category=_clean(body.get("category")) or "Public",

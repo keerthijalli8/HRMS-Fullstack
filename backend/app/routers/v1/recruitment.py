@@ -202,11 +202,27 @@ def _validate_uploaded_doc(
 
     safe_name = _sanitize_doc_filename(file_name, fallback_name)
     _, ext = os.path.splitext(safe_name.lower())
-    if ext and ext not in _ALLOWED_DOC_EXTENSIONS:
+    if ext not in _ALLOWED_DOC_EXTENSIONS:
         raise AppError(
             status.HTTP_400_BAD_REQUEST,
             f"{label} must be a PDF, DOC, DOCX, TXT, RTF, or ODT file.",
         )
+
+    _ext_mime_map = {
+        ".pdf": "application/pdf",
+        ".doc": "application/msword",
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ".txt": "text/plain",
+        ".rtf": "application/rtf",
+        ".odt": "application/vnd.oasis.opendocument.text",
+    }
+    canonical_mime = _ext_mime_map.get(ext, "application/octet-stream")
+    if detected_mime and detected_mime.lower() not in {"application/octet-stream", canonical_mime}:
+        raise AppError(
+            status.HTTP_400_BAD_REQUEST,
+            f"{label} MIME type does not match its file extension.",
+        )
+    detected_mime = canonical_mime
 
     try:
         raw_bytes = base64.b64decode(cleaned_b64, validate=True)
@@ -217,6 +233,8 @@ def _validate_uploaded_doc(
         raise AppError(status.HTTP_400_BAD_REQUEST, f"{label} file cannot be empty.")
     if len(raw_bytes) > _MAX_UPLOAD_BYTES:
         raise AppError(status.HTTP_400_BAD_REQUEST, f"{label} exceeds the 5 MB upload limit.")
+    if ext == ".pdf" and not raw_bytes.startswith(b"%PDF-"):
+        raise AppError(status.HTTP_400_BAD_REQUEST, f"Invalid {label} PDF content.")
 
     canonical_b64 = base64.b64encode(raw_bytes).decode("ascii")
     return safe_name, detected_mime, canonical_b64
@@ -915,24 +933,41 @@ import time
 # RPC-F4: In-memory sliding-window rate limiter matching password_reset.py pattern.
 # Stores only SHA-256 digests so raw emails/IPs are never retained in keys or logs.
 _CAREER_APPLY_WINDOW_SECONDS = 600
+import threading as _threading
+
 _CAREER_APPLY_MAX_PER_EMAIL = 5
 _CAREER_APPLY_MAX_PER_IP = 15
+_MAX_CAREER_RATE_KEYS = 10_000
 _career_apply_hits: dict[str, list[float]] = {}
+_career_rate_lock = _threading.Lock()
+
+
+def _prune_career_hits_locked(now: float) -> None:
+    expired = [k for k, ts in _career_apply_hits.items() if not ts or (now - max(ts)) >= _CAREER_APPLY_WINDOW_SECONDS]
+    for k in expired:
+        _career_apply_hits.pop(k, None)
+    if len(_career_apply_hits) >= _MAX_CAREER_RATE_KEYS:
+        overflow = len(_career_apply_hits) - _MAX_CAREER_RATE_KEYS + 1
+        for k in list(_career_apply_hits.keys())[:overflow]:
+            _career_apply_hits.pop(k, None)
 
 
 def _check_career_apply_rate_limit(key_raw: str, limit: int, label: str) -> None:
     digest = hashlib.sha256(key_raw.encode("utf-8")).hexdigest()[:24]
     bucket = f"{label}:{digest}"
     now = time.time()
-    hits = [t for t in _career_apply_hits.get(bucket, []) if now - t < _CAREER_APPLY_WINDOW_SECONDS]
-    if len(hits) >= limit:
-        raise AppError(
-            status.HTTP_429_TOO_MANY_REQUESTS,
-            "Too many job applications submitted. Please wait a few minutes and try again.",
-            code="RATE_LIMITED",
-        )
-    hits.append(now)
-    _career_apply_hits[bucket] = hits
+    with _career_rate_lock:
+        if len(_career_apply_hits) >= _MAX_CAREER_RATE_KEYS or len(_career_apply_hits) % 128 == 0:
+            _prune_career_hits_locked(now)
+        hits = [t for t in _career_apply_hits.get(bucket, []) if now - t < _CAREER_APPLY_WINDOW_SECONDS]
+        if len(hits) >= limit:
+            raise AppError(
+                status.HTTP_429_TOO_MANY_REQUESTS,
+                "Too many job applications submitted. Please wait a few minutes and try again.",
+                code="RATE_LIMITED",
+            )
+        hits.append(now)
+        _career_apply_hits[bucket] = hits
 
 
 @router.post("/public/careers/apply", status_code=status.HTTP_201_CREATED)

@@ -830,8 +830,14 @@ td {
 
 :is(.team-lead-module, .team-lead-module-portal)
 ::selection {
-  background: rgba(110, 231, 208, 0.25);
-  color: var(--ink);
+  background-color: var(--selection-bg, #0f766e);
+  color: var(--selection-ink, #ffffff);
+}
+
+:is(.team-lead-module, .team-lead-module-portal)
+::-moz-selection {
+  background-color: var(--selection-bg, #0f766e);
+  color: var(--selection-ink, #ffffff);
 }
 
 /* ============================================================

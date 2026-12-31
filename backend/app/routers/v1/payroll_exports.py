@@ -28,7 +28,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.security import AppError, CurrentUser, require_hr, require_verified_tenant_context
+from app.core.security import AppError, CurrentUser, require_verified_tenant_context
+from app.routers.v1.payroll import require_payroll_admin
 from app.models.core import Employee, Organization, PayrollRun, PayrollRunItem
 from app.services.payroll_service import q2, record_payroll_audit
 from app.services.field_rules import payroll_status, profile_view
@@ -42,7 +43,7 @@ RTGS_MIN = Decimal("200000.00")  # RBI: RTGS is for ₹2 lakh and above
 def _get_run(db: Session, user: CurrentUser, run_id: str) -> PayrollRun:
     tenant_id = require_verified_tenant_context(db, user)
     run = db.get(PayrollRun, run_id)
-    if not run or (run.tenant_id and run.tenant_id != tenant_id):
+    if not run or run.tenant_id != tenant_id:
         raise AppError(status.HTTP_404_NOT_FOUND, "Payroll run not found.")
     return run
 
@@ -165,7 +166,7 @@ def _bank_rows(db: Session, run: PayrollRun) -> tuple[list[list[Any]], list[list
 
 
 @router.get("/payroll/runs/{run_id}/bank-advice.{fmt}")
-def bank_advice(run_id: str, fmt: str, user: CurrentUser = Depends(require_hr), db: Session = Depends(get_db)):
+def bank_advice(run_id: str, fmt: str, user: CurrentUser = Depends(require_payroll_admin), db: Session = Depends(get_db)):
     if fmt not in {"xlsx", "csv"}:
         raise AppError(status.HTTP_404_NOT_FOUND, "Unknown file type.")
     run = _get_run(db, user, run_id)
@@ -206,7 +207,7 @@ REGISTER_HEADER = ["Employee ID", "Employee Name", "Department", "Basic", "HRA",
 
 
 @router.get("/payroll/runs/{run_id}/register.{fmt}")
-def payroll_register(run_id: str, fmt: str, user: CurrentUser = Depends(require_hr), db: Session = Depends(get_db)):
+def payroll_register(run_id: str, fmt: str, user: CurrentUser = Depends(require_payroll_admin), db: Session = Depends(get_db)):
     if fmt not in {"xlsx", "csv"}:
         raise AppError(status.HTTP_404_NOT_FOUND, "Unknown file type.")
     run = _get_run(db, user, run_id)
@@ -241,13 +242,14 @@ JOURNAL_HEADER = ["Account", "Account Type", "Debit (INR)", "Credit (INR)", "Des
 def journal_lines(items: list[PayrollRunItem], period: str) -> list[list[Any]]:
     s = lambda attr: sum((q2(getattr(it, attr)) for it in items), Decimal("0.00"))  # noqa: E731
     gross, net = s("gross_salary"), s("net_salary")
+    lop = s("lop_deduction")
     emp_pf, er_pf, pt, tds = s("employee_pf"), s("employer_pf"), s("professional_tax"), s("tds")
     other_ded, gratuity, insurance = s("other_deductions"), s("gratuity"), s("insurance")
     reimb = s("reimbursement_amount")
     er_total = s("employer_contributions")
     other_er = er_total - er_pf - gratuity - insurance
     lines = [
-        ["Salaries and Employee Wages", "Expense", gross - reimb, 0, f"Gross salary {period}"],
+        ["Salaries and Employee Wages", "Expense", gross - reimb - lop, 0, f"Gross salary less LOP {period}"],
         ["Employee Reimbursements", "Expense", reimb, 0, "Reimbursements paid through payroll"],
         ["Employer PF Contribution", "Expense", er_pf, 0, "Employer share of PF"],
         ["Gratuity Expense", "Expense", gratuity, 0, "Gratuity provision for the month"],
@@ -271,7 +273,7 @@ def journal_lines(items: list[PayrollRunItem], period: str) -> list[list[Any]]:
 
 
 @router.get("/payroll/runs/{run_id}/journal.{fmt}")
-def payroll_journal(run_id: str, fmt: str, user: CurrentUser = Depends(require_hr), db: Session = Depends(get_db)):
+def payroll_journal(run_id: str, fmt: str, user: CurrentUser = Depends(require_payroll_admin), db: Session = Depends(get_db)):
     if fmt not in {"xlsx", "csv", "json"}:
         raise AppError(status.HTTP_404_NOT_FOUND, "Unknown file type.")
     run = _get_run(db, user, run_id)

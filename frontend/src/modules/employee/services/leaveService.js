@@ -264,10 +264,9 @@ export const leaveService = {
         return { balances, requests };
       } catch (err) {
         console.warn('Failed to fetch leave dashboard data from API:', err);
-        return {
-          balances: load(STORAGE_BALANCES_KEY, EMPTY_BALANCES),
-          requests: load(STORAGE_REQUESTS_KEY, []),
-        };
+        throw new Error(
+          err?.message || 'Unable to load leave balances and requests from the server. Please retry.'
+        );
       }
     }
     await new Promise((r) => setTimeout(r, delayMs));
@@ -287,7 +286,9 @@ export const leaveService = {
         return balances;
       } catch (err) {
         console.warn('Failed to fetch leave balances from API:', err);
-        return load(STORAGE_BALANCES_KEY, EMPTY_BALANCES);
+        throw new Error(
+          err?.message || 'Unable to load leave balances from the server. Please retry.'
+        );
       }
     }
     await new Promise((r) => setTimeout(r, 250));

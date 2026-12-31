@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
+import { apiClient, hasBackendSession } from "../../../../api/index.js";
 import {
   ArrowRight,
   Building2,
@@ -55,12 +56,29 @@ function getStoredTenants() {
 export function useCompanyAccess() {
   const [current, setCurrent] = useState(getCurrentCompany);
   useEffect(() => {
+    let active = true;
     const refresh = () => setCurrent(getCurrentCompany());
+    if (hasBackendSession()) {
+      Promise.all([
+        apiClient.get("/v1/tenants").catch(() => null),
+        apiClient.get("/v1/platform/licenses").catch(() => null),
+      ]).then(([tenRes, licRes]) => {
+        if (!active) return;
+        if (Array.isArray(tenRes?.data) && tenRes.data.length) {
+          saveTenantRecords(tenRes.data);
+        }
+        if (Array.isArray(licRes?.data) && licRes.data.length) {
+          saveLicenseRecords(licRes.data);
+        }
+        refresh();
+      });
+    }
     window.addEventListener("storage", refresh);
     window.addEventListener("hrms:license-updated", refresh);
     window.addEventListener("hrms:tenant-updated", refresh);
     window.addEventListener("hrms:company-session-updated", refresh);
     return () => {
+      active = false;
       window.removeEventListener("storage", refresh);
       window.removeEventListener("hrms:license-updated", refresh);
       window.removeEventListener("hrms:tenant-updated", refresh);

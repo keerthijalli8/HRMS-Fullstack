@@ -3,6 +3,7 @@ import { apiClient } from '../api/index.js';
 import { useLiveData } from '../hooks/useLiveData.js';
 import { currentReviewCycle, recentReviewCycles } from '../utils/reviewCycle.js';
 import { Button, DataTable, Field, Message, Panel, Tag } from './ui.jsx';
+import { appConfirm } from '../components/AppDialog.jsx';
 
 const TABS = [['reviews', 'Reviews'], ['goals', 'Goals'], ['kpis', 'KPIs'], ['feedback', 'Feedback'], ['history', 'History'], ['mine', 'My review']];
 const FEEDBACK_TYPES = ['Appreciation', 'Constructive', 'Coaching'];
@@ -212,8 +213,8 @@ function Goals({ employees, reviews, cycle, onSaved }) {
   };
   const change = (row, changes, message) =>
     saveGoals(row.employeeId, goalsOf(row.employeeId).map((g) => (g.id === row.goalId ? { ...g, ...changes } : g)), message);
-  const remove = (row) => {
-    if (!window.confirm(`Remove the goal "${row.title}"?`)) return;
+  const remove = async (row) => {
+    if (!(await appConfirm(`Remove the goal "${row.title}"?`, { title: "Remove Goal", confirmLabel: "Remove", destructive: true }))) return;
     saveGoals(row.employeeId, goalsOf(row.employeeId).filter((g) => g.id !== row.goalId), 'The goal was removed.');
   };
 

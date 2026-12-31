@@ -67,6 +67,16 @@ from app.services.field_rules import pay_period as normalize_pay_period, pay_per
 router = APIRouter(tags=["Payroll, Salary Structures, LOP, Benefits, Bonuses & Reimbursements"])
 
 _PAYROLL_ADMIN_ROLES = {"SUPER_ADMIN", "ADMIN", "HR", "HR_ADMIN"}
+
+
+def require_payroll_admin(user: CurrentUser = Depends(require_hr)) -> CurrentUser:
+    """Restrict privileged payroll mutations and sensitive exports to HR/Admin roles (excludes MANAGER)."""
+    if (user.role or "").strip().upper() not in _PAYROLL_ADMIN_ROLES:
+        raise AppError(
+            status.HTTP_403_FORBIDDEN,
+            "Only HR or Organization Admin can perform this payroll action.",
+        )
+    return user
 # Pay run states in which employees can see and download their payslips.
 RELEASED_RUN_STATUSES = ("Approved", "Locked", "Paid")
 
@@ -571,6 +581,7 @@ class PayrollCalculateRequest(BaseModel):
 class PayrollRunStatusUpdate(BaseModel):
     status: str = Field(..., min_length=3)
     comment: str | None = None
+    paymentReference: str | None = None
 
 
 class PayslipCreate(BaseModel):
@@ -772,7 +783,7 @@ def get_employee_active_salary_structure(
 @router.post("/payroll/salary-structures", status_code=status.HTTP_201_CREATED)
 def create_salary_structure(
     payload: SalaryStructureCreate,
-    user: CurrentUser = Depends(require_hr),
+    user: CurrentUser = Depends(require_payroll_admin),
     db: Session = Depends(get_db),
 ):
     tenant_id = require_verified_tenant_context(db, user)
@@ -856,7 +867,7 @@ def create_salary_structure(
 def update_salary_structure(
     structure_id: str,
     payload: SalaryStructureCreate,
-    user: CurrentUser = Depends(require_hr),
+    user: CurrentUser = Depends(require_payroll_admin),
     db: Session = Depends(get_db),
 ):
     tenant_id = require_verified_tenant_context(db, user)
@@ -923,7 +934,7 @@ def update_salary_structure(
 def update_salary_structure_status(
     structure_id: str,
     payload: SalaryStructureStatusUpdate,
-    user: CurrentUser = Depends(require_hr),
+    user: CurrentUser = Depends(require_payroll_admin),
     db: Session = Depends(get_db),
 ):
     tenant_id = require_verified_tenant_context(db, user)
@@ -1111,7 +1122,7 @@ def get_payroll_run_detail(
         )
     tenant_id = require_verified_tenant_context(db, user)
     run = db.get(PayrollRun, run_id)
-    if not run or (run.tenant_id and run.tenant_id != tenant_id):
+    if not run or run.tenant_id != tenant_id:
         raise AppError(status.HTTP_404_NOT_FOUND, "Payroll run not found.")
     items = db.scalars(
         select(PayrollRunItem).where(PayrollRunItem.payroll_run_id == run.id).order_by(PayrollRunItem.employee_id.asc())
@@ -1481,7 +1492,7 @@ def get_department_payroll_details(
 
     tenant_id = require_verified_tenant_context(db, user)
     run = db.get(PayrollRun, runId.strip())
-    if not run or (run.tenant_id and run.tenant_id != tenant_id):
+    if not run or run.tenant_id != tenant_id:
         raise AppError(status.HTTP_404_NOT_FOUND, "Payroll run not found.")
 
     st = payroll_status(run.status)
@@ -1576,7 +1587,7 @@ def manager_review_payroll_run(
 
     tenant_id = require_verified_tenant_context(db, user)
     run = db.get(PayrollRun, run_id)
-    if not run or (run.tenant_id and run.tenant_id != tenant_id):
+    if not run or run.tenant_id != tenant_id:
         raise AppError(status.HTTP_404_NOT_FOUND, "Payroll run not found.")
 
     current_status = payroll_status(run.status)
@@ -1696,7 +1707,7 @@ def initiate_payroll_deposit(
 
     tenant_id = require_verified_tenant_context(db, user)
     run = db.get(PayrollRun, run_id)
-    if not run or (run.tenant_id and run.tenant_id != tenant_id):
+    if not run or run.tenant_id != tenant_id:
         raise AppError(status.HTTP_404_NOT_FOUND, "Payroll run not found.")
 
     current_status = payroll_status(run.status)
@@ -1766,7 +1777,7 @@ def confirm_payroll_payment(
 
     tenant_id = require_verified_tenant_context(db, user)
     run = db.get(PayrollRun, run_id)
-    if not run or (run.tenant_id and run.tenant_id != tenant_id):
+    if not run or run.tenant_id != tenant_id:
         raise AppError(status.HTTP_404_NOT_FOUND, "Payroll run not found.")
 
     current_status = payroll_status(run.status)
@@ -1792,6 +1803,41 @@ def confirm_payroll_payment(
         it.status = "Paid"
     for sl in db.scalars(select(PayslipRecord).where(PayslipRecord.payroll_run_id == run.id)).all():
         sl.status = "Paid"
+    # Mark included approved reimbursements and payroll-timed bonus batches as Paid.
+    run_emp_ids = [
+        it.employee_id
+        for it in db.scalars(select(PayrollRunItem).where(PayrollRunItem.payroll_run_id == run.id)).all()
+    ]
+    if run_emp_ids:
+        for claim in db.scalars(
+            select(Reimbursement).where(
+                Reimbursement.tenant_id == run.tenant_id,
+                Reimbursement.employee_id.in_(run_emp_ids),
+                Reimbursement.status == "Approved",
+                Reimbursement.include_in_payroll.is_(True),
+                or_(
+                    Reimbursement.pay_period == run.pay_period,
+                    Reimbursement.pay_period.is_(None),
+                ),
+            )
+        ).all():
+            claim.status = "Paid"
+            claim.payroll_run_id = run.id
+            claim.updated_by = user.employee_id
+            claim.updated_at = now
+    norm_period = normalize_pay_period(run.pay_period).lower()
+    raw_period = (run.pay_period or "").strip().lower()
+    for bonus in db.scalars(
+        select(BonusBatch).where(
+            BonusBatch.tenant_id == run.tenant_id,
+            BonusBatch.status == "Approved",
+            BonusBatch.payment_timing == "payroll",
+            func.lower(func.trim(BonusBatch.pay_cycle)).in_({norm_period, raw_period}),
+        )
+    ).all():
+        bonus.status = "Paid"
+        bonus.payroll_run_id = run.id
+        bonus.updated_at = now
     record_payroll_audit(
         db,
         action="PAYROLL_PAYMENT_CONFIRMED",
@@ -1965,7 +2011,7 @@ def create_payroll_run(
 @router.post("/payroll/runs/calculate", status_code=status.HTTP_201_CREATED)
 def calculate_payroll_run(
     payload: PayrollCalculateRequest,
-    user: CurrentUser = Depends(require_hr),
+    user: CurrentUser = Depends(require_payroll_admin),
     db: Session = Depends(get_db),
 ):
     """Authoritative server-side payroll calculation using Decimal precision.
@@ -2366,12 +2412,12 @@ def calculate_payroll_run(
 def update_payroll_run_status(
     run_id: str,
     payload: PayrollRunStatusUpdate,
-    user: CurrentUser = Depends(require_hr),
+    user: CurrentUser = Depends(require_payroll_admin),
     db: Session = Depends(get_db),
 ):
     tenant_id = require_verified_tenant_context(db, user)
     run = db.get(PayrollRun, run_id)
-    if not run or (run.tenant_id and run.tenant_id != tenant_id):
+    if not run or run.tenant_id != tenant_id:
         raise AppError(status.HTTP_404_NOT_FOUND, "Payroll run not found.")
 
     current_status = payroll_status(run.status)
@@ -2447,6 +2493,12 @@ def update_payroll_run_status(
         run.locked_by = user.employee_id
         run.locked_at = now
     elif target == "Paid":
+        pay_ref = (payload.paymentReference or "").strip()
+        if len(pay_ref) < 3:
+            raise AppError(
+                status.HTTP_400_BAD_REQUEST,
+                "A valid payment transaction reference (paymentReference) is required to mark payroll as Paid.",
+            )
         # As in Zoho Payroll: record payments in order. An earlier approved/locked month must be paid first.
         this_start = (_period_date_bounds(run.pay_period) or ("", ""))[0]
         if this_start:
@@ -2553,6 +2605,10 @@ def create_payslip(
 ):
     tenant_id = require_verified_tenant_context(db, user)
     employee_id = _require_payroll_employee(db, user, payload.employeeId)
+    if payload.payrollRunId:
+        linked_run = db.get(PayrollRun, payload.payrollRunId)
+        if not linked_run or linked_run.tenant_id != tenant_id:
+            raise AppError(status.HTTP_404_NOT_FOUND, "Payroll run not found.")
     slip = PayslipRecord(
         id=f"SLP_{secrets.token_hex(4)}",
         payroll_run_id=payload.payrollRunId,
@@ -2582,7 +2638,7 @@ def download_payslip_pdf(
     slip = db.get(PayslipRecord, payslip_id)
     if not slip:
         raise AppError(status.HTTP_404_NOT_FOUND, "Payslip not found.")
-    if slip.tenant_id and slip.tenant_id != tenant_id:
+    if slip.tenant_id != tenant_id:
         raise AppError(status.HTTP_404_NOT_FOUND, "Payslip not found.")
 
     role = _role(user)
@@ -2890,7 +2946,7 @@ def list_benefit_assignments(
 @router.post("/payroll/benefits/assignments", status_code=status.HTTP_201_CREATED)
 def create_benefit_assignment(
     payload: BenefitAssignmentCreate,
-    user: CurrentUser = Depends(require_hr),
+    user: CurrentUser = Depends(require_payroll_admin),
     db: Session = Depends(get_db),
 ):
     tenant_id = require_verified_tenant_context(db, user)
@@ -2937,7 +2993,7 @@ def create_benefit_assignment(
 def update_benefit_assignment(
     assignment_id: str,
     payload: BenefitAssignmentUpdate,
-    user: CurrentUser = Depends(require_hr),
+    user: CurrentUser = Depends(require_payroll_admin),
     db: Session = Depends(get_db),
 ):
     tenant_id = require_verified_tenant_context(db, user)
@@ -2965,7 +3021,7 @@ def update_benefit_assignment(
 @router.get("/payroll/bonuses")
 def list_bonuses(
     payCycle: str | None = Query(default=None),
-    user: CurrentUser = Depends(require_hr),
+    user: CurrentUser = Depends(require_payroll_admin),
     db: Session = Depends(get_db),
 ):
     tenant_id = require_verified_tenant_context(db, user)
@@ -2987,7 +3043,7 @@ def list_bonuses(
 @router.get("/payroll/bonuses/{bonus_id}")
 def get_bonus(
     bonus_id: str,
-    user: CurrentUser = Depends(require_hr),
+    user: CurrentUser = Depends(require_payroll_admin),
     db: Session = Depends(get_db),
 ):
     tenant_id = require_verified_tenant_context(db, user)
@@ -3040,7 +3096,7 @@ def _build_bonus_items(db: Session, tenant_id: str, batch_id: str, item_inputs: 
 @router.post("/payroll/bonuses", status_code=status.HTTP_201_CREATED)
 def create_bonus_batch(
     payload: BonusBatchCreate,
-    user: CurrentUser = Depends(require_hr),
+    user: CurrentUser = Depends(require_payroll_admin),
     db: Session = Depends(get_db),
 ):
     tenant_id = require_verified_tenant_context(db, user)
@@ -3092,19 +3148,24 @@ def create_bonus_batch(
 def update_bonus_batch(
     bonus_id: str,
     payload: BonusBatchCreate,
-    user: CurrentUser = Depends(require_hr),
+    user: CurrentUser = Depends(require_payroll_admin),
     db: Session = Depends(get_db),
 ):
     tenant_id = require_verified_tenant_context(db, user)
     batch = db.get(BonusBatch, bonus_id)
     if not batch or batch.tenant_id != tenant_id:
         raise AppError(status.HTTP_404_NOT_FOUND, "Bonus batch not found.")
-    if batch.status == "Paid":
-        raise AppError(status.HTTP_409_CONFLICT, "Paid bonus batches cannot be modified.")
+    if batch.status not in {"Draft", "Rejected"}:
+        raise AppError(
+            status.HTTP_409_CONFLICT,
+            f"Bonus batches in '{batch.status}' status cannot be modified.",
+        )
     for old_item in db.scalars(select(BonusItem).where(BonusItem.batch_id == batch.id)).all():
         db.delete(old_item)
     db.flush()
     items, total_amt, total_tds, total_net = _build_bonus_items(db, tenant_id, batch.id, payload.items)
+    if total_amt > BONUS_APPROVAL_LIMIT and _role(user) not in {"ADMIN", "SUPER_ADMIN"}:
+        batch.status = "Pending Approval"
     batch.name = payload.name.strip()
     batch.bonus_type = payload.bonusType.strip()
     batch.reason = payload.reason
@@ -3127,7 +3188,7 @@ def update_bonus_batch(
 def update_bonus_status(
     bonus_id: str,
     payload: BonusStatusUpdate,
-    user: CurrentUser = Depends(require_hr),
+    user: CurrentUser = Depends(require_payroll_admin),
     db: Session = Depends(get_db),
 ):
     tenant_id = require_verified_tenant_context(db, user)
@@ -3162,7 +3223,7 @@ def update_bonus_status(
 @router.delete("/payroll/bonuses/{bonus_id}")
 def delete_bonus_batch(
     bonus_id: str,
-    user: CurrentUser = Depends(require_hr),
+    user: CurrentUser = Depends(require_payroll_admin),
     db: Session = Depends(get_db),
 ):
     tenant_id = require_verified_tenant_context(db, user)
@@ -3264,16 +3325,69 @@ def create_reimbursement(
     )
     db.add(rec)
     db.flush()
+    import base64 as _b64
+    import binascii as _binascii
+    import os as _os
+    import re as _re
+
+    _MAX_REIMB_ATTACHMENTS = 5
+    _MAX_REIMB_FILE_BYTES = 5 * 1024 * 1024
+    _MAX_REIMB_TOTAL_BYTES = 10 * 1024 * 1024
+    _ALLOWED_REIMB_MIMES = {
+        ".pdf": "application/pdf",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+    }
+
+    if len(payload.attachments) > _MAX_REIMB_ATTACHMENTS:
+        raise AppError(status.HTTP_400_BAD_REQUEST, f"Maximum {_MAX_REIMB_ATTACHMENTS} attachments are allowed.")
+
+    total_att_bytes = 0
     atts: list[ReimbursementAttachment] = []
     for att in payload.attachments:
+        raw_fname = _os.path.basename(str(att.fileName or "").replace("\\", "/")).strip()
+        safe_fname = _re.sub(r"[^A-Za-z0-9._-]+", "_", raw_fname).strip("._")
+        _, ext = _os.path.splitext(safe_fname.lower())
+        if not safe_fname or ext not in _ALLOWED_REIMB_MIMES:
+            raise AppError(
+                status.HTTP_400_BAD_REQUEST,
+                "Attachments must be PDF, PNG, JPG, JPEG, or WEBP files.",
+            )
+        expected_mime = _ALLOWED_REIMB_MIMES[ext]
+        provided_mime = (att.mimeType or "").strip().lower()
+        if provided_mime and provided_mime != expected_mime:
+            raise AppError(status.HTTP_400_BAD_REQUEST, "Attachment MIME type does not match file extension.")
+        b64_part = (att.dataBase64 or "").strip()
+        if b64_part.lower().startswith("data:") and "," in b64_part:
+            _, b64_part = b64_part.split(",", 1)
+        try:
+            raw_bytes = _b64.b64decode(b64_part.strip(), validate=True)
+        except (_binascii.Error, ValueError) as exc:
+            raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid base64 attachment encoding.") from exc
+        if not raw_bytes:
+            raise AppError(status.HTTP_400_BAD_REQUEST, "Attachment file cannot be empty.")
+        if len(raw_bytes) > _MAX_REIMB_FILE_BYTES:
+            raise AppError(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Attachment exceeds the 5 MB per-file limit.")
+        total_att_bytes += len(raw_bytes)
+        if total_att_bytes > _MAX_REIMB_TOTAL_BYTES:
+            raise AppError(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Total attachments exceed the 10 MB limit.")
+        if ext == ".pdf" and not raw_bytes.startswith(b"%PDF-"):
+            raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid PDF attachment content.")
+        if ext == ".png" and not raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid PNG attachment content.")
+        if ext in {".jpg", ".jpeg"} and not raw_bytes.startswith(b"\xff\xd8\xff"):
+            raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid JPEG attachment content.")
+
         a = ReimbursementAttachment(
             id=f"RMA_{secrets.token_hex(4)}",
             reimbursement_id=rec.id,
             tenant_id=tenant_id,
-            file_name=att.fileName.strip(),
-            mime_type=att.mimeType,
-            file_size=len(att.dataBase64 or ""),
-            data_base64=att.dataBase64,
+            file_name=safe_fname[:120],
+            mime_type=expected_mime,
+            file_size=len(raw_bytes),
+            data_base64=_b64.b64encode(raw_bytes).decode("ascii"),
             uploaded_by=user.employee_id,
             created_at=now,
         )
@@ -3308,6 +3422,11 @@ def update_reimbursement(
         raise AppError(status.HTTP_403_FORBIDDEN, "Not authorized to edit this reimbursement.")
     if rec.status in {"Approved", "Paid"}:
         raise AppError(status.HTTP_409_CONFLICT, "Approved or paid reimbursements cannot be edited.")
+    if rec.status == "Pending HR" and _role(user) not in _PAYROLL_ADMIN_ROLES:
+        raise AppError(
+            status.HTTP_409_CONFLICT,
+            "Reimbursements cannot be edited after Manager approval.",
+        )
     if payload.category is not None:
         rec.category = payload.category.strip()
     if payload.title is not None:

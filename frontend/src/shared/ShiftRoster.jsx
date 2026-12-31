@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { apiClient } from '../api/index.js';
 import { useLiveData } from '../hooks/useLiveData.js';
 import { Button, DataTable, Field, Message, Panel, Tag } from './ui.jsx';
+import { appConfirm, appPrompt } from '../components/AppDialog.jsx';
 
 const TOPICS = ['shifts', 'employees'];
 const WEEK_OFF = 'WO';
@@ -154,7 +155,14 @@ function Requests({ currentUserId }) {
   const [message, setMessage] = useState({});
 
   const review = async (row, status) => {
-    const comment = status === 'Rejected' ? window.prompt(`Why is ${row.requesterName}'s request being rejected?`) : '';
+    const comment = status === 'Rejected'
+      ? await appPrompt(`Why is ${row.requesterName}'s request being rejected?`, '', {
+          title: "Reject Shift Swap",
+          inputLabel: "Rejection Reason",
+          confirmLabel: "Reject",
+          required: true,
+        })
+      : '';
     if (status === 'Rejected' && !comment?.trim()) return;
     try {
       await apiClient.post(`/v1/shifts/swaps/${encodeURIComponent(row.id)}/review`, { status, comment });
@@ -261,7 +269,7 @@ function ShiftTypes() {
         <div className="sh-row">
           <Button onClick={() => setEditing(s)}>Edit</Button>
           <Button onClick={() => act(() => apiClient.patch(path(s), { isActive: s.isActive ? 0 : 1 }), `${s.name} is now ${s.isActive ? 'inactive' : 'active'}.`)}>{s.isActive ? 'Deactivate' : 'Activate'}</Button>
-          <Button tone="danger" onClick={() => window.confirm(`Delete ${s.name}?`) && act(() => apiClient.delete(path(s)), `${s.name} was deleted.`)}>Delete</Button>
+          <Button tone="danger" onClick={async () => (await appConfirm(`Delete ${s.name}?`, { title: "Delete Shift", confirmLabel: "Delete", destructive: true })) && act(() => apiClient.delete(path(s)), `${s.name} was deleted.`)}>Delete</Button>
         </div>
       ),
     },

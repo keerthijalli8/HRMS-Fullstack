@@ -175,7 +175,6 @@ class Announcement(Base):
     priority: Mapped[str] = mapped_column(Text, nullable=False, default="normal")
     category: Mapped[str] = mapped_column(Text, nullable=False, default="General")
     status: Mapped[str] = mapped_column(Text, nullable=False, default="Published")
-    tenant_id: Mapped[str | None] = mapped_column(Text, nullable=True, index=True)
     publish_at: Mapped[str | None] = mapped_column(Text, nullable=True)
     expires_at: Mapped[str | None] = mapped_column(Text, nullable=True)
     meta_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
@@ -195,7 +194,6 @@ class Holiday(Base):
     location: Mapped[str] = mapped_column(Text, nullable=False, default="All Locations")
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     department: Mapped[str | None] = mapped_column(Text, nullable=True)
-    tenant_id: Mapped[str | None] = mapped_column(Text, nullable=True, index=True)
     created_at: Mapped[str] = mapped_column(Text, nullable=False, default=utc_now_str)
 
 
@@ -212,9 +210,9 @@ class PayrollRun(Base):
     pay_period: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False, default="Draft")
     employee_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    total_gross: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
-    total_deductions: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
-    total_net: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    total_gross: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=Decimal("0.00"))
+    total_deductions: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=Decimal("0.00"))
+    total_net: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=Decimal("0.00"))
     total_employer_contributions: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=Decimal("0.00"))
     policy_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
     created_by: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -318,6 +316,14 @@ class EmployeeAccessRequest(Base):
         Index("idx_access_requests_action", "action_id"),
         Index("idx_access_requests_status", "approval_status"),
         Index("idx_access_requests_creator", "requested_by"),
+        Index(
+            "idx_access_pending_request",
+            "action_id",
+            "request_type",
+            unique=True,
+            postgresql_where=text("approval_status = 'PENDING'"),
+            sqlite_where=text("approval_status = 'PENDING'"),
+        ),
         {"schema": "operations"},
     )
 
@@ -722,9 +728,9 @@ class PayslipRecord(Base):
     employee_id: Mapped[str] = mapped_column(Text, nullable=False)
     employee_name: Mapped[str | None] = mapped_column(Text, nullable=True)
     pay_period: Mapped[str] = mapped_column(Text, nullable=False)
-    gross_salary: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
-    total_deductions: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
-    net_salary: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    gross_salary: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=Decimal("0.00"))
+    total_deductions: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=Decimal("0.00"))
+    net_salary: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=Decimal("0.00"))
     status: Mapped[str] = mapped_column(Text, nullable=False, default="Processed")
     breakdown_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
     created_at: Mapped[str] = mapped_column(Text, nullable=False, default=utc_now_str)
@@ -749,7 +755,7 @@ class LopRecord(Base):
     lop_type: Mapped[str] = mapped_column(Text, nullable=False, default="Full Day")
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     daily_rate: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=Decimal("0.00"))
-    deduction_amount: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    deduction_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=Decimal("0.00"))
     status: Mapped[str] = mapped_column(Text, nullable=False, default="Pending")
     reviewed_by: Mapped[str | None] = mapped_column(Text, nullable=True)
     reviewed_comment: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -1096,10 +1102,13 @@ class OnboardingCandidate(Base):
 
 class ItAsset(Base):
     __tablename__ = "it_assets"
-    __table_args__ = {"schema": "it_assets"}
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "asset_tag", name="uq_it_assets_tenant_tag"),
+        {"schema": "it_assets"},
+    )
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
-    asset_tag: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
+    asset_tag: Mapped[str] = mapped_column(Text, nullable=False)
     tenant_id: Mapped[str | None] = mapped_column(Text, nullable=True, index=True)
     name: Mapped[str] = mapped_column(Text, nullable=False)
     category: Mapped[str] = mapped_column(Text, nullable=False, default="Laptop")
@@ -1551,3 +1560,31 @@ class UserSession(Base):
         default=_utc_now_dt,
         server_default=func.now(),
     )
+
+
+# PostgreSQL-only exclusion constraint preventing overlapping active suspensions.
+# Guarded by dialect="postgresql" so SQLite schema creation stays clean.
+from sqlalchemy import DDL, event  # noqa: E402
+
+event.listen(
+    EmployeeRestriction.__table__,
+    "after_create",
+    DDL(
+        """
+        DO $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_constraint WHERE conname = 'excl_no_overlapping_active_suspension'
+            ) THEN
+                ALTER TABLE core.employee_restrictions
+                ADD CONSTRAINT excl_no_overlapping_active_suspension
+                EXCLUDE USING gist (
+                    employee_id WITH =,
+                    daterange(start_date, end_date, '[]') WITH &&
+                )
+                WHERE (status = 'ACTIVE' AND type = 'SUSPENSION');
+            END IF;
+        END $$;
+        """
+    ).execute_if(dialect="postgresql"),
+)

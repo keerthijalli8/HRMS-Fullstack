@@ -95,10 +95,11 @@ def upgrade() -> None:
             schema="workforce",
         )
 
-    # Create employee_restrictions
+    # Create core.employee_restrictions
+    id_type = sa.BigInteger().with_variant(sa.Integer(), "sqlite")
     op.create_table(
         "employee_restrictions",
-        sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
+        sa.Column("id", id_type, primary_key=True, autoincrement=True),
         sa.Column("employee_id", sa.Text(), sa.ForeignKey("core.employees.id", ondelete="RESTRICT"), nullable=False),
         sa.Column("type", sa.Text(), nullable=False),
         sa.Column("start_date", sa.Date(), nullable=False),
@@ -115,18 +116,20 @@ def upgrade() -> None:
         sa.CheckConstraint("status IN ('ACTIVE', 'REVOKED', 'COMPLETED')", name="ck_emp_restr_status"),
         sa.CheckConstraint("end_date IS NULL OR end_date >= start_date", name="ck_emp_restr_date_order"),
         sa.CheckConstraint("length(trim(reason)) >= 10", name="ck_emp_restr_reason_len"),
+        schema="core",
     )
 
     op.create_index(
         "idx_employee_restrictions_emp_status_dates",
         "employee_restrictions",
         ["employee_id", "status", "start_date", "end_date"],
+        schema="core",
     )
 
     if is_pg:
         op.execute(
             """
-            ALTER TABLE employee_restrictions
+            ALTER TABLE core.employee_restrictions
             ADD CONSTRAINT excl_no_overlapping_active_suspension
             EXCLUDE USING gist (
                 employee_id WITH =,
@@ -136,11 +139,11 @@ def upgrade() -> None:
             """
         )
 
-    # Create audit_logs
+    # Create core.audit_logs
     json_type = postgresql.JSONB(astext_type=sa.Text()) if is_pg else sa.JSON()
     op.create_table(
         "audit_logs",
-        sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
+        sa.Column("id", id_type, primary_key=True, autoincrement=True),
         sa.Column("actor_id", sa.Text(), nullable=False),
         sa.Column("action", sa.Text(), nullable=False),
         sa.Column("entity_type", sa.Text(), nullable=False),
@@ -150,38 +153,40 @@ def upgrade() -> None:
         sa.Column("ip_address", sa.Text(), nullable=True),
         sa.Column("user_agent", sa.Text(), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
+        schema="core",
     )
-    op.create_index("idx_audit_logs_entity", "audit_logs", ["entity_type", "entity_id", "created_at"])
+    op.create_index("idx_audit_logs_entity", "audit_logs", ["entity_type", "entity_id", "created_at"], schema="core")
 
-    # Create user_sessions for refresh token & termination session revocation
+    # Create core.user_sessions for refresh token & termination session revocation
     op.create_table(
         "user_sessions",
-        sa.Column("id", sa.BigInteger(), primary_key=True, autoincrement=True),
+        sa.Column("id", id_type, primary_key=True, autoincrement=True),
         sa.Column("employee_id", sa.Text(), sa.ForeignKey("core.employees.id", ondelete="CASCADE"), nullable=False),
         sa.Column("refresh_token_jti", sa.Text(), nullable=False, unique=True),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
+        schema="core",
     )
-    op.create_index("idx_user_sessions_emp", "user_sessions", ["employee_id", "revoked_at"])
+    op.create_index("idx_user_sessions_emp", "user_sessions", ["employee_id", "revoked_at"], schema="core")
 
 
 def downgrade() -> None:
     bind = op.get_bind()
     is_pg = bind.dialect.name == "postgresql"
 
-    op.drop_index("idx_user_sessions_emp", table_name="user_sessions")
-    op.drop_table("user_sessions")
+    op.drop_index("idx_user_sessions_emp", table_name="user_sessions", schema="core")
+    op.drop_table("user_sessions", schema="core")
 
-    op.drop_index("idx_audit_logs_entity", table_name="audit_logs")
-    op.drop_table("audit_logs")
+    op.drop_index("idx_audit_logs_entity", table_name="audit_logs", schema="core")
+    op.drop_table("audit_logs", schema="core")
 
     if is_pg:
         op.execute(
-            "ALTER TABLE employee_restrictions DROP CONSTRAINT IF EXISTS excl_no_overlapping_active_suspension"
+            "ALTER TABLE core.employee_restrictions DROP CONSTRAINT IF EXISTS excl_no_overlapping_active_suspension"
         )
-    op.drop_index("idx_employee_restrictions_emp_status_dates", table_name="employee_restrictions")
-    op.drop_table("employee_restrictions")
+    op.drop_index("idx_employee_restrictions_emp_status_dates", table_name="employee_restrictions", schema="core")
+    op.drop_table("employee_restrictions", schema="core")
 
     if is_pg:
         op.drop_constraint("ck_attendance_day_status", "attendance_records", schema="workforce", type_="check")

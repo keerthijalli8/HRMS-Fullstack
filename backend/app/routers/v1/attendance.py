@@ -12,7 +12,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.attendance_gps import apply_punch_locations, resolve_record_locations
+from app.core.attendance_gps import (
+    apply_punch_locations,
+    enforce_office_geofence,
+    normalize_work_mode,
+    resolve_record_locations,
+)
 from app.core.database import get_db
 from app.core.security import (
     AppError,
@@ -326,7 +331,7 @@ def punch_in(
     user: CurrentUser = Depends(authenticate),
     db: Session = Depends(get_db),
 ):
-    _tenant_id_for_user(user)
+    tenant_id = _tenant_id_for_user(user)
     eligibility = get_checkin_eligibility(db, user.employee_id)
     if not eligibility.allowed:
         raise AppError(
@@ -349,16 +354,26 @@ def punch_in(
         )
     ).first()
 
+    if rec and rec.check_in:
+        raise AppError(
+            status.HTTP_409_CONFLICT,
+            f"Already punched in for {work_date} at {rec.check_in}.",
+            code="ALREADY_PUNCHED_IN",
+        )
+
+    canonical_work_mode = normalize_work_mode(payload.workMode)
+    server_geofence = enforce_office_geofence(
+        db,
+        tenant_id,
+        canonical_work_mode,
+        payload.location,
+        explicit_check_in=payload.checkInLocation,
+    )
+
     now_time = _now_time_str()
     if rec:
-        if rec.check_in:
-            raise AppError(
-                status.HTTP_409_CONFLICT,
-                f"Already punched in for {work_date} at {rec.check_in}.",
-                code="ALREADY_PUNCHED_IN",
-            )
         rec.check_in = now_time
-        rec.work_mode = payload.workMode or rec.work_mode
+        rec.work_mode = canonical_work_mode
         if payload.notes is not None:
             rec.notes = payload.notes
         apply_punch_locations(
@@ -367,6 +382,7 @@ def punch_in(
             explicit_check_in=payload.checkInLocation,
             explicit_check_out=payload.checkOutLocation,
             is_check_in=True,
+            server_geofence=server_geofence,
         )
     else:
         rec = AttendanceRecord(
@@ -375,7 +391,7 @@ def punch_in(
             work_date=work_date,
             check_in=now_time,
             check_out=None,
-            work_mode=payload.workMode,
+            work_mode=canonical_work_mode,
             status="Present",
             notes=payload.notes,
             break_minutes=payload.breakMinutes,
@@ -386,6 +402,7 @@ def punch_in(
             explicit_check_in=payload.checkInLocation,
             explicit_check_out=payload.checkOutLocation,
             is_check_in=True,
+            server_geofence=server_geofence,
         )
         db.add(rec)
 
@@ -404,6 +421,10 @@ def punch_out(
         raise AppError(status.HTTP_403_FORBIDDEN, "Check-out is restricted for your account.")
 
     work_date = payload.workDate or today_ist()
+    if not is_valid_iso_date(work_date):
+        raise AppError(status.HTTP_400_BAD_REQUEST, "workDate must be YYYY-MM-DD.")
+    if payload.breakMinutes is not None and payload.breakMinutes < 0:
+        raise AppError(status.HTTP_400_BAD_REQUEST, "breakMinutes cannot be negative.")
     rec = db.scalars(
         select(AttendanceRecord).where(
             AttendanceRecord.employee_id == user.employee_id,

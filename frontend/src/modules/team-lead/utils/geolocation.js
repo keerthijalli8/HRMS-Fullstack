@@ -7,6 +7,6 @@ export const captureDeviceLocation = async (options = {}) => {
     workMode: options.workMode || 'Office',
     officeKey: options.officeKey || 'hyderabad',
     timeoutMs: options.timeoutMs ?? 8000,
-    allowFallback: true,
+    allowFallback: false,
   });
 };

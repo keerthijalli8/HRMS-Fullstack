@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { apiClient } from '../api/index.js';
 import { useLiveData } from '../hooks/useLiveData.js';
 import { Button, DataTable, Message, Panel, Tag } from './ui.jsx';
+import { appPrompt } from '../components/AppDialog.jsx';
 
 const loadTimesheets = async () => (await apiClient.get('/v1/timesheets')).data || [];
 const FILTERS = ['Pending', 'Approved', 'Rejected', 'All'];
@@ -18,7 +19,12 @@ export default function TimesheetReview({ currentUserId }) {
   const review = async (row, status) => {
     let comment = '';
     if (status === 'Rejected') {
-      comment = window.prompt(`Why is ${row.employeeName}'s timesheet being rejected?`) || '';
+      comment = (await appPrompt(`Why is ${row.employeeName}'s timesheet being rejected?`, '', {
+        title: "Reject Timesheet",
+        inputLabel: "Rejection Reason",
+        confirmLabel: "Reject",
+        required: true,
+      })) || '';
       if (!comment.trim()) return;
     }
     setBusyId(row.id);

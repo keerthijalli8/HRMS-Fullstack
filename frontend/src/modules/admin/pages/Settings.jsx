@@ -1,6 +1,7 @@
 
 import { useEffect, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
+import { apiClient, hasBackendSession } from "../../../api/index.js";
 import "../style/Settings.css";
 import { readAdminProfile } from "../services/adminProfile";
 import {
@@ -85,6 +86,38 @@ function Settings() {
     email: false
   });
 
+  useEffect(() => {
+    if (!hasBackendSession()) return;
+    let active = true;
+    apiClient
+      .get("/state/hrms-admin-settings")
+      .then((res) => {
+        if (!active) return;
+        const val = res?.value;
+        if (!val || typeof val !== "object") return;
+        if (val.company && typeof val.company === "object") {
+          setCompany((prev) => ({ ...prev, ...val.company }));
+        }
+        if (val.workingHours && typeof val.workingHours === "object") {
+          setWorkingHours((prev) => ({ ...prev, ...val.workingHours }));
+        }
+        if (val.policies && typeof val.policies === "object") {
+          setPolicies((prev) => ({ ...prev, ...val.policies }));
+        }
+        if (val.notifications && typeof val.notifications === "object") {
+          setNotifications((prev) => ({ ...prev, ...val.notifications }));
+        }
+      })
+      .catch((err) => {
+        if (err?.status !== 404) {
+          console.error("Failed to load tenant admin settings:", err);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const tabs = [
     { name: "Company", icon: Building2 },
     { name: "Profile", icon: User },
@@ -138,18 +171,7 @@ function Settings() {
     reader.readAsDataURL(file);
   };
 
-  const handleSave = () => {
-    if (activeTab === "Working Hours") {
-      try {
-        setWorkingHours(saveAttendanceSettings(workingHours));
-        setSavedMessage("Attendance timings saved in this browser.");
-      } catch (error) {
-        console.error("Unable to save attendance timings.", error);
-        setSavedMessage(error.message || "Unable to save attendance timings.");
-      }
-      return;
-    }
-
+  const handleSave = async () => {
     if (activeTab === "Profile") {
       setSavedMessage("Profile details are provided by your signed-in account.");
       return;
@@ -160,6 +182,47 @@ function Settings() {
       setSavedMessage(
         `${adminTheme === "classic" ? "Classic Theme" : "Light Theme"} preference saved for your account.`
       );
+      return;
+    }
+
+    if (activeTab === "Leave Policy") {
+      for (const [k, v] of Object.entries(policies)) {
+        const n = Number(v);
+        if (!Number.isFinite(n) || n < 0) {
+          setSavedMessage(`Invalid value for ${k} policy; enter a non-negative number.`);
+          return;
+        }
+      }
+    }
+
+    let nextHours = workingHours;
+    if (activeTab === "Working Hours") {
+      try {
+        nextHours = saveAttendanceSettings(workingHours);
+        setWorkingHours(nextHours);
+      } catch (error) {
+        console.error("Unable to save attendance timings.", error);
+        setSavedMessage(error.message || "Unable to save attendance timings.");
+        return;
+      }
+    }
+
+    if (hasBackendSession()) {
+      try {
+        await apiClient.put("/state/hrms-admin-settings", {
+          value: {
+            company,
+            workingHours: nextHours,
+            policies,
+            notifications,
+            updatedAt: new Date().toISOString(),
+          },
+        });
+        setSavedMessage(`${activeTab} settings saved to the backend.`);
+      } catch (error) {
+        console.error("Unable to persist admin settings.", error);
+        setSavedMessage(error?.message || "Failed to save settings to the backend.");
+      }
       return;
     }
 

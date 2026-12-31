@@ -110,6 +110,16 @@ def get_all_state(user: CurrentUser = Depends(authenticate), db: Session = Depen
     }
 
 
+async def _parse_json_object(request: Request) -> dict:
+    try:
+        body = await request.json()
+    except (json.JSONDecodeError, ValueError):
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid JSON request body.")
+    if not isinstance(body, dict):
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid JSON request body.")
+    return body
+
+
 @router.post("/bulk")
 async def bulk_upsert_state(
     request: Request,
@@ -117,7 +127,7 @@ async def bulk_upsert_state(
     db: Session = Depends(get_db),
 ):
     tenant_id = _state_scope(db, user)
-    body = await request.json()
+    body = await _parse_json_object(request)
     entries = body.get("entries")
     if not isinstance(entries, dict):
         raise AppError(status.HTTP_400_BAD_REQUEST, "entries object is required.")
@@ -135,6 +145,56 @@ async def bulk_upsert_state(
     return {"success": True, "count": len(allowed), "ignored": sorted(set(entries) - set(allowed))}
 
 
+@router.get("/{key:path}")
+def get_state_entry(
+    key: str,
+    user: CurrentUser = Depends(authenticate),
+    db: Session = Depends(get_db),
+):
+    tenant_id = _state_scope(db, user)
+    clean_key = unquote(key or "").strip()
+    if not clean_key:
+        raise AppError(status.HTTP_400_BAD_REQUEST, "State key is required.")
+    if not can_read(clean_key, user.role):
+        raise AppError(status.HTTP_403_FORBIDDEN, "Not authorized to read this state key.")
+    scoped_key = storage_key(tenant_id, clean_key, user.employee_id)
+    row = db.get(DashboardState, scoped_key)
+    if not row or row.tenant_id != tenant_id:
+        raise AppError(status.HTTP_404_NOT_FOUND, "State key not found.")
+    try:
+        parsed = json.loads(row.value_text)
+    except (TypeError, json.JSONDecodeError):
+        parsed = row.value_text
+    return {"success": True, "key": clean_key, "value": parsed}
+
+
+def _validate_admin_settings_payload(raw_val: object) -> None:
+    if isinstance(raw_val, str):
+        try:
+            raw_val = json.loads(raw_val)
+        except (TypeError, json.JSONDecodeError):
+            raise AppError(status.HTTP_400_BAD_REQUEST, "Admin settings must be a valid JSON object.")
+    if not isinstance(raw_val, dict):
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Admin settings must be a JSON object.")
+    policies = raw_val.get("policies")
+    if policies is not None:
+        if not isinstance(policies, dict):
+            raise AppError(status.HTTP_400_BAD_REQUEST, "Leave policies must be an object.")
+        for field, val in policies.items():
+            try:
+                num = float(val)
+            except (TypeError, ValueError):
+                raise AppError(
+                    status.HTTP_400_BAD_REQUEST,
+                    f"Invalid value for leave policy '{field}'; must be a non-negative number.",
+                )
+            if num < 0 or num != num or num in {float("inf"), float("-inf")}:
+                raise AppError(
+                    status.HTTP_400_BAD_REQUEST,
+                    f"Invalid value for leave policy '{field}'; must be a non-negative number.",
+                )
+
+
 @router.put("/{key:path}")
 async def put_state_entry(
     key: str,
@@ -147,12 +207,14 @@ async def put_state_entry(
     if not clean_key:
         raise AppError(status.HTTP_400_BAD_REQUEST, "State key is required.")
 
-    body = await request.json()
+    body = await _parse_json_object(request)
     if "value" not in body or body["value"] is None:
         raise AppError(status.HTTP_400_BAD_REQUEST, "value is required.")
 
     _check_write(user, clean_key)
     raw_val = body["value"]
+    if clean_key == "hrms-admin-settings":
+        _validate_admin_settings_payload(raw_val)
     val_text = raw_val if isinstance(raw_val, str) else json.dumps(raw_val)
     changed = _upsert_entry(db, clean_key, val_text, user.employee_id, tenant_id)
     db.commit()

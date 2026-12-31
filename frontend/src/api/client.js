@@ -162,11 +162,11 @@ export async function buildHeaders(
 // RESPONSE HANDLER
 // ============================================================
 
-export async function handleResponse(res) {
+export async function handleResponse(res, { suppressAuthError = false } = {}) {
   const data = await res.json().catch(() => ({}));
 
   if (!res.ok) {
-    if (typeof window !== 'undefined') {
+    if (typeof window !== 'undefined' && !suppressAuthError) {
       const code = String(data?.code || '').toUpperCase();
       const authCodes = [
         'EMPLOYEE_NOT_FOUND',
@@ -218,6 +218,35 @@ export async function handleResponse(res) {
 // EXISTING API REQUEST
 // ============================================================
 
+let _refreshInFlight = null;
+
+async function refreshAccessTokenSingleFlight() {
+  if (_refreshInFlight) return _refreshInFlight;
+  const refreshToken = getStoredRefreshToken();
+  if (!refreshToken) return false;
+  _refreshInFlight = (async () => {
+    try {
+      const res = await fetch(`${API_BASE}/v1/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken }),
+      });
+      if (!res.ok) return false;
+      const payload = await res.json().catch(() => null);
+      const nextAccess = payload?.accessToken || payload?.token;
+      if (!nextAccess) return false;
+      setStoredToken(nextAccess);
+      if (payload?.refreshToken) setStoredRefreshToken(payload.refreshToken);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      _refreshInFlight = null;
+    }
+  })();
+  return _refreshInFlight;
+}
+
 export async function apiRequest(
   path,
   {
@@ -226,7 +255,8 @@ export async function apiRequest(
     headers = {},
     includeAuth = true,
     notifyMutation = true,
-    signal
+    signal,
+    _retried = false,
   } = {}
 ) {
   if (includeAuth && !getStoredToken()) {
@@ -270,7 +300,33 @@ export async function apiRequest(
     }
   );
 
-  const data = await handleResponse(res);
+  const canAttemptRefresh =
+    includeAuth &&
+    !_retried &&
+    res.status === 401 &&
+    !String(path).startsWith('/v1/auth/refresh') &&
+    !String(path).startsWith('/v1/auth/login') &&
+    Boolean(getStoredRefreshToken());
+
+  if (canAttemptRefresh) {
+    const refreshed = await refreshAccessTokenSingleFlight();
+    if (refreshed) {
+      return apiRequest(path, {
+        method,
+        body,
+        headers,
+        includeAuth,
+        notifyMutation,
+        signal,
+        _retried: true,
+      });
+    }
+    setStoredToken(null);
+    setStoredRefreshToken(null);
+  }
+
+  const isLoginEndpoint = String(path).startsWith('/v1/auth/login');
+  const data = await handleResponse(res, { suppressAuthError: isLoginEndpoint });
   if (
     notifyMutation && typeof window !== 'undefined' &&
     ['POST', 'PATCH', 'PUT', 'DELETE'].includes(String(method).toUpperCase())
@@ -282,6 +338,83 @@ export async function apiRequest(
     );
   }
   return data;
+}
+
+export async function apiDownloadBlob(
+  path,
+  {
+    headers = {},
+    includeAuth = true,
+    expectedContentType = '',
+    signal,
+    _retried = false,
+  } = {}
+) {
+  if (includeAuth && !getStoredToken()) {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('hrms:auth-error', {
+          detail: { status: 401, code: 'TOKEN_EXPIRED', message: 'Authentication required. Please sign in again.' },
+        })
+      );
+    }
+    const authError = new Error('Authentication required. Please sign in again.');
+    authError.status = 401;
+    authError.data = { code: 'TOKEN_EXPIRED' };
+    throw authError;
+  }
+
+  const finalHeaders = await buildHeaders(headers, includeAuth);
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: 'GET',
+    headers: finalHeaders,
+    signal,
+  });
+
+  const canAttemptRefresh =
+    includeAuth &&
+    !_retried &&
+    res.status === 401 &&
+    !String(path).startsWith('/v1/auth/refresh') &&
+    !String(path).startsWith('/v1/auth/login') &&
+    Boolean(getStoredRefreshToken());
+
+  if (canAttemptRefresh) {
+    const refreshed = await refreshAccessTokenSingleFlight();
+    if (refreshed) {
+      return apiDownloadBlob(path, {
+        headers,
+        includeAuth,
+        expectedContentType,
+        signal,
+        _retried: true,
+      });
+    }
+    setStoredToken(null);
+    setStoredRefreshToken(null);
+  }
+
+  if (!res.ok) {
+    await handleResponse(res);
+  }
+
+  const contentType = String(res.headers?.get?.('content-type') || '').toLowerCase();
+  if (contentType.includes('text/html')) {
+    const err = new Error('Session expired or unexpected HTML response received instead of file.');
+    err.status = 401;
+    throw err;
+  }
+  if (expectedContentType && contentType && !contentType.includes(expectedContentType.toLowerCase())) {
+    const err = new Error(`Unexpected response type (${contentType}). Expected ${expectedContentType}.`);
+    err.status = 502;
+    throw err;
+  }
+
+  const contentDisposition = String(res.headers?.get?.('content-disposition') || '');
+  const match = contentDisposition.match(/filename\*?=(?:UTF-8''|"?)([^";\n]+)"?/i);
+  const filename = match ? decodeURIComponent(match[1].trim()).replace(/[/\\]/g, '_') : '';
+  const blob = await res.blob();
+  return { blob, contentType, contentDisposition, filename };
 }
 
 // ============================================================

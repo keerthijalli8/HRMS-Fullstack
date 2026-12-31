@@ -95,7 +95,21 @@ export function Attendance({ compact = false } = {}) {
     if (isCheckingIn || todayData?.checkIn) return;
     setIsCheckingIn(true);
     try {
-      const loc = await getDeviceGPSLocation({ workMode }).catch(() => null);
+      let loc = null;
+      try {
+        loc = await getDeviceGPSLocation({ workMode });
+      } catch (gpsErr) {
+        if (String(workMode || 'Office').trim().toLowerCase() === 'office') {
+          showToast(
+            gpsErr?.message || 'Live GPS location is required for Office check-in. Enable location permission and try again.'
+          );
+          return;
+        }
+      }
+      if (String(workMode || 'Office').trim().toLowerCase() === 'office' && (!loc || loc.isSimulated || loc.latitude == null || loc.longitude == null)) {
+        showToast('Live GPS location is required for Office check-in. Simulated or missing coordinates are blocked.');
+        return;
+      }
       await punchIn(workMode, workModeNote, loc);
       showToast(
         loc

@@ -6,6 +6,7 @@ import { useAuth } from '../../../auth/AuthContext.jsx';
 import { getHomeRouteForRoles } from '../../../auth/roles.js';
 import { useToast } from '../../../context/ToastContext.jsx';
 import { faceApi } from '../../../api/index.js';
+import { appConfirm } from '../../../components/AppDialog.jsx';
 import { WebcamCapture } from '../components/WebcamCapture.jsx';
 import { ConsentModal } from '../components/ConsentModal.jsx';
 import { Card } from '../components/common/Card.jsx';
@@ -158,7 +159,7 @@ export function FaceEnrollment() {
   };
 
   const handleDeleteFaceData = async () => {
-    if (!window.confirm(`Permanently delete biometric vectors for employee ${targetEmployeeId}?`)) {
+    if (!(await appConfirm(`Permanently delete biometric vectors for employee ${targetEmployeeId}?`, { title: "Delete Biometric Vectors", confirmLabel: "Delete", destructive: true }))) {
       return;
     }
 

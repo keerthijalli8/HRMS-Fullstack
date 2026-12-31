@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Building2, Check, ChevronRight, CircleAlert, Clock3, CreditCard, Download, Edit3, KeyRound, Link2, Mail, Plus, Save, ShieldCheck, Trash2, Upload, Users, Workflow } from "lucide-react";
 import { apiClient, getStoredToken } from "../../../api/index.js";
+import { appAlert, appConfirm } from "../../../components/AppDialog.jsx";
 import { subscribeLiveSync } from "../../../services/liveSync.js";
 import "../style/Modules.css";
 import "../style/OrganizationAdmin.css";
@@ -478,7 +479,7 @@ function Collection({ section, rows, query, setQuery, store, persist, showForm, 
         setDraft({ name: "", email: "", role: "EMPLOYEE", department: "Administration", designation: "Employee" });
         setShowForm(false);
       } catch (err) {
-        window.alert(err?.message || "Failed to create employee account.");
+        appAlert(err?.message || "Failed to create employee account.", "Account Error");
       } finally {
         setSavingUser(false);
       }
@@ -508,7 +509,7 @@ function Collection({ section, rows, query, setQuery, store, persist, showForm, 
       });
       setEditingUser(null);
     } catch (err) {
-      window.alert(err?.message || "Failed to update employee details.");
+      appAlert(err?.message || "Failed to update employee details.", "Update Error");
     } finally {
       setSavingUser(false);
     }
@@ -527,14 +528,20 @@ function Collection({ section, rows, query, setQuery, store, persist, showForm, 
         ),
       });
     } catch (err) {
-      window.alert(err?.message || "Failed to update user status.");
+      appAlert(err?.message || "Failed to update user status.", "Status Error");
     }
   };
 
   const remove = async (id) => {
     if (section === "users") {
-      if (!window.confirm("Delete this user account?")) return;
-      await apiClient.delete(`/v1/employees/${encodeURIComponent(id)}`).catch(() => {});
+      if (!(await appConfirm("Delete this user account?", { title: "Delete User Account", confirmLabel: "Delete", destructive: true }))) return;
+      try {
+        await apiClient.delete(`/v1/employees/${encodeURIComponent(id)}`);
+      } catch (err) {
+        console.error("Failed to delete user account:", err);
+        appAlert(err?.message || "Failed to delete user account.", "Delete Error");
+        return;
+      }
     }
     persist({ ...store, [section]: store[section].filter((row) => row.id !== id) });
   };

@@ -33,9 +33,13 @@ from app.services.email_delivery import send_smtp_email
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/auth/forgot-password", tags=["Password reset"])
 
+import threading as _threading
+
 TTL_SECONDS = 600
 MAX_ATTEMPTS_PER_WINDOW = 5
+_MAX_ATTEMPT_KEYS = 10_000
 _attempts: dict[str, list[float]] = {}
+_attempts_lock = _threading.Lock()
 
 
 class RequestCode(BaseModel):
@@ -53,13 +57,26 @@ class ResetPassword(BaseModel):
     confirmPassword: str | None = None
 
 
+def _prune_attempts_locked(now: float) -> None:
+    expired_keys = [k for k, ts in _attempts.items() if not ts or (now - max(ts)) >= TTL_SECONDS]
+    for k in expired_keys:
+        _attempts.pop(k, None)
+    if len(_attempts) >= _MAX_ATTEMPT_KEYS:
+        overflow = len(_attempts) - _MAX_ATTEMPT_KEYS + 1
+        for k in list(_attempts.keys())[:overflow]:
+            _attempts.pop(k, None)
+
+
 def _rate_limit(key: str) -> None:
     now = time.time()
-    hits = [t for t in _attempts.get(key, []) if now - t < TTL_SECONDS]
-    if len(hits) >= MAX_ATTEMPTS_PER_WINDOW:
-        raise AppError(status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts. Please wait a few minutes and try again.")
-    hits.append(now)
-    _attempts[key] = hits
+    with _attempts_lock:
+        if len(_attempts) >= _MAX_ATTEMPT_KEYS or len(_attempts) % 128 == 0:
+            _prune_attempts_locked(now)
+        hits = [t for t in _attempts.get(key, []) if now - t < TTL_SECONDS]
+        if len(hits) >= MAX_ATTEMPTS_PER_WINDOW:
+            raise AppError(status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts. Please wait a few minutes and try again.")
+        hits.append(now)
+        _attempts[key] = hits
 
 
 def _fingerprint(account: UserAccount) -> str:

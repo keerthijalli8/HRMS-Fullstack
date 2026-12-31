@@ -4,6 +4,7 @@ import { Icon } from '../Icon.jsx';
 import { PrimaryButton, SecondaryButton } from '../Buttons.jsx';
 import { loadWorkModeSettings, saveWorkModeSettings } from '../../services/wfoWfhStore.js';
 import { getCurrentLocation } from '../../services/geoLocation.js';
+import { appConfirm } from '../../../../components/AppDialog.jsx';
 
 export const WorkModeSettingsModal = ({ isOpen, onClose, onTriggerToast }) => {
   if (!isOpen) return null;
@@ -414,8 +415,8 @@ export const WorkModeSettingsModal = ({ isOpen, onClose, onTriggerToast }) => {
         <div className="p-4 border-t border-line flex items-center justify-between bg-surface2/30">
           <button
             type="button"
-            onClick={() => {
-              if (window.confirm("Reset all settings to company defaults?")) {
+            onClick={async () => {
+              if (await appConfirm("Reset all settings to company defaults?", { title: "Reset Settings", confirmLabel: "Reset", destructive: true })) {
                 localStorage.removeItem("hrms_work_mode_settings_v1");
                 setSettings(loadWorkModeSettings());
                 onTriggerToast?.("Settings reset to defaults");

@@ -7,6 +7,7 @@ import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -73,9 +74,29 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=settings.cors_origins,
         allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "Accept",
+            "X-Requested-With",
+            "X-Razorpay-Signature",
+            "X-Tenant-Id",
+        ],
     )
+
+    @application.middleware("http")
+    async def security_headers_middleware(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        if settings.is_production:
+            response.headers.setdefault(
+                "Strict-Transport-Security",
+                "max-age=31536000; includeSubDomains",
+            )
+        return response
 
     @application.middleware("http")
     async def live_sync_mutation_middleware(request: Request, call_next):
@@ -91,8 +112,7 @@ def create_app() -> FastAPI:
         ):
             live_sync_broker.bump(
                 infer_topics_from_path(path),
-                path=path,
-                method=request.method,
+                tenant_id=getattr(request.state, "tenant_id", None),
             )
         return response
 
@@ -118,7 +138,8 @@ def create_app() -> FastAPI:
     @application.exception_handler(RequestValidationError)
     async def validation_error_handler(_request: Request, exc: RequestValidationError):
         errors = exc.errors()
-        first_msg = errors[0].get("msg", "Invalid request payload.") if errors else "Invalid request payload."
+        safe_errors = jsonable_encoder(errors, custom_encoder={ValueError: str, Exception: str})
+        first_msg = safe_errors[0].get("msg", "Invalid request payload.") if safe_errors else "Invalid request payload."
         return JSONResponse(
             status_code=422,
             content={
@@ -126,7 +147,7 @@ def create_app() -> FastAPI:
                 "code": "VALIDATION_ERROR",
                 "message": first_msg,
                 "error": first_msg,
-                "details": errors,
+                "details": safe_errors,
             },
         )
 

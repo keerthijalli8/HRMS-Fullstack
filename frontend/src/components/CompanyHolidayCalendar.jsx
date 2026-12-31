@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, Plus, X } from "lucide-react";
 import { apiClient, hasBackendSession } from "../api/index.js";
 import { useAuth } from "../auth/AuthContext.jsx";
 import { publishLiveSync, subscribeLiveSync } from "../services/liveSync.js";
+import { appConfirm } from "./AppDialog.jsx";
 import "../styles/CompanyHolidayCalendar.css";
 
 const STORAGE_KEY = "hrms-company-holidays";
@@ -98,6 +99,7 @@ export default function CompanyHolidayCalendar({ openHolidayRequest = 0 }) {
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
 
   useEffect(() => {
     if (backend) return;
@@ -129,11 +131,16 @@ export default function CompanyHolidayCalendar({ openHolidayRequest = 0 }) {
           sample: false,
         }));
         setHolidays(mapped);
+        setLoadError("");
         setSelectedHoliday((prev) =>
           prev ? mapped.find((m) => m.id === prev.id) || null : null
         );
       })
-      .catch(() => {});
+      .catch((err) => {
+        setLoadError(
+          err?.message || "Unable to load holidays from the server. Please try again."
+        );
+      });
   }, []);
 
   useEffect(() => {
@@ -270,7 +277,7 @@ export default function CompanyHolidayCalendar({ openHolidayRequest = 0 }) {
   };
 
   const deleteHoliday = async (holiday) => {
-    if (!canManage || !window.confirm(`Delete ${holiday.name}?`)) return;
+    if (!canManage || !(await appConfirm(`Delete ${holiday.name}?`, { title: "Delete Holiday", confirmLabel: "Delete", destructive: true }))) return;
     if (hasBackendSession() && holiday?.id && String(holiday.id).startsWith("HOL_")) {
       try {
         await apiClient.delete(`/v1/holidays/${encodeURIComponent(holiday.id)}`);
@@ -510,6 +517,12 @@ export default function CompanyHolidayCalendar({ openHolidayRequest = 0 }) {
           Reset Filters
         </button>
       </div>
+
+      {loadError && (
+        <p className="company-holiday-error" role="alert">
+          {loadError}
+        </p>
+      )}
 
       <div className="company-holiday-grid">
         <div className="company-holiday-weekdays">

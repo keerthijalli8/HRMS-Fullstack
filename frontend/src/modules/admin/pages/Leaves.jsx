@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { apiClient, hasBackendSession } from "../../../api/index.js";
+import { apiClient, getStoredToken, hasBackendSession } from "../../../api/index.js";
+import { appConfirm, appPrompt } from "../../../components/AppDialog.jsx";
 import { subscribeLiveSync } from "../../../services/liveSync.js";
 import "../style/Leaves.css";
 import {
@@ -156,7 +157,7 @@ function Leaves() {
   const handleReviewLeave = async (item, nextStatus) => {
     const token = getStoredToken();
     const comment = nextStatus === "Rejected"
-      ? window.prompt("Reason for rejection (optional):") || "Rejected by Admin"
+      ? (await appPrompt("Reason for rejection (optional):", "", { title: "Reject Leave Request" })) || "Rejected by Admin"
       : "Approved by Admin";
     if (token && !token.startsWith("hrms-test-only:") && String(item.id).startsWith("LV_")) {
       try {
@@ -187,7 +188,7 @@ function Leaves() {
   };
 
   const handleDeleteLeave = async (item) => {
-    if (!window.confirm(`Delete leave request for ${item.name} (${item.from} - ${item.to})?`)) return;
+    if (!(await appConfirm(`Delete leave request for ${item.name} (${item.from} - ${item.to})?`, { title: "Delete Leave Request", confirmLabel: "Delete", destructive: true }))) return;
     const token = getStoredToken();
     if (token && !token.startsWith("hrms-test-only:") && String(item.id).startsWith("LV_")) {
       try {

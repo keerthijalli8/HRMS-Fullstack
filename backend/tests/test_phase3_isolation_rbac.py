@@ -238,7 +238,7 @@ def test_rbac_integrity_and_self_approval_and_deactivation(iso_env: TestClient):
     lv_a1 = client.post(
         "/api/v1/leaves",
         headers=emp_a1,
-        json={"leaveType": "Casual Leave", "startDate": "2026-12-26", "endDate": "2026-12-26", "reason": "Personal"},
+        json={"leaveType": "Casual Leave", "startDate": "2026-12-28", "endDate": "2026-12-28", "reason": "Personal"},
     ).json()["id"]
     assert client.post(f"/api/v1/leaves/{lv_a1}/withdraw", headers=mgr_a).status_code in {403, 404}
     assert client.post(f"/api/v1/leaves/{lv_a1}/approve", headers=mgr_a2, json={"comment": "Wrong mgr"}).status_code == 404

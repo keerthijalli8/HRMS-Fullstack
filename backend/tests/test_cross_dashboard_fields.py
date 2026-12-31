@@ -195,10 +195,12 @@ def test_admin_and_hr_share_one_pay_run(hrms: TestClient):
 def test_leave_types_use_their_own_balance(hrms: TestClient):
     h = _roles(hrms)
     leaves = (("Unpaid Leave", "2027-02-01", "2027-03-20"), ("Maternity Leave", "2027-04-01", "2027-06-30"), ("Comp-off", "2027-07-01", "2027-07-01"))
+    last = None
     for name, start, end in leaves:
         body = {"leaveType": name, "startDate": start, "endDate": end, "reason": "Test"}
-        assert hrms.post("/api/v1/leaves", headers=h["emp"], json=body).status_code == 201, name
-    data = hrms.get("/api/v1/leaves/balances", headers=h["emp"]).json()["data"]
+        last = hrms.post("/api/v1/leaves", headers=h["emp"], json=body)
+        assert last.status_code == 201, name
+    data = last.json()["balances"]
     assert data["casual"]["used"] == 0 and data["compoff"]["available"] == 1 and data["unpaid"]["available"] is None
 
     policies = [{"name": "Earned Leave", "annual": 20, "status": "Active", "version": 2}]

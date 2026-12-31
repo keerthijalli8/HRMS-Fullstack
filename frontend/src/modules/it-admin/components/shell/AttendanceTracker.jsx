@@ -10,6 +10,7 @@ import React, {
 
 import { createPortal } from 'react-dom';
 import { apiClient, getStoredToken, hasBackendSession } from '../../../../api/index.js';
+import { appConfirm } from '../../../../components/AppDialog.jsx';
 import { subscribeLiveSync } from '../../../../services/liveSync.js';
 import { captureUnifiedGpsLocation, normalizeGpsLocation } from '../../../../services/gps.js';
 
@@ -961,7 +962,7 @@ function requestCurrentLocation() {
     workMode: 'Office',
     officeKey: 'hyderabad',
     timeoutMs: 8000,
-    allowFallback: true,
+    allowFallback: false,
   });
 }
 
@@ -2997,7 +2998,7 @@ function AttendanceTrackerContent({ currentUser, userKey, showToast }) {
   const performPunch = async (action) => {
     if (punchBusy.current || attendanceLoading || attendanceError) return;
     if (!hasBackendSession()) {toast('Please sign in again.');return;}
-    if(action==='punch-out' && !window.confirm('Complete today’s attendance session?')) return;
+    if(action==='punch-out' && !(await appConfirm('Complete today’s attendance session?', { title: "Complete Session", confirmLabel: "Check Out" }))) return;
     punchBusy.current=true;setIsLocating(true);
     try {
       const payload={workDate:todayKey};

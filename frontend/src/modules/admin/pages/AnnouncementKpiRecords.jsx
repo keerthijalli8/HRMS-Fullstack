@@ -11,6 +11,7 @@ import {
   getEngagement, publishAnnouncement, readAnnouncements, saveAnnouncements,
 } from "../services/announcements";
 import "../style/Announcements.css";
+import { appConfirm } from "../../../components/AppDialog.jsx";
 
 const PAGE_CONFIG = {
   total: {
@@ -268,8 +269,8 @@ export default function AnnouncementKpiRecords({ type }) {
     publishAt: "",
     updatedAt: new Date().toISOString(),
   }));
-  const deleteDraft = (announcement) => {
-    if (!window.confirm(`Delete draft "${announcement.title}"? This cannot be undone.`)) return;
+  const deleteDraft = async (announcement) => {
+    if (!(await appConfirm(`Delete draft "${announcement.title}"? This cannot be undone.`, { title: "Delete Draft", confirmLabel: "Delete", destructive: true }))) return;
     persist(announcements.filter((record) => record.id !== announcement.id));
   };
   const handleFilterChange = (setter) => (event) => {

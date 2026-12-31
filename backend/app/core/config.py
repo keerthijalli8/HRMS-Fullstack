@@ -16,11 +16,19 @@ load_dotenv(BACKEND_ROOT / ".env", override=False)
 
 # Keep development isolated from the repository-root environment, which may
 # contain a shared or production PostgreSQL URL.
-_configured_env = (
-    os.getenv("APP_ENV")
-    or os.getenv("NODE_ENV")
-    or (_backend_env.get("APP_ENV") or _backend_env.get("NODE_ENV") or "development")
-).strip().lower()
+def _resolve_runtime_env(app_env: str | None, node_env: str | None) -> str:
+    """Resolve runtime environment consistently; production wins if variables conflict."""
+    app_val = (app_env or "").strip().lower()
+    node_val = (node_env or "").strip().lower()
+    if app_val in {"production", "prod"} or node_val in {"production", "prod"}:
+        return "production"
+    return app_val or node_val or "development"
+
+
+_configured_env = _resolve_runtime_env(
+    os.getenv("APP_ENV") or _backend_env.get("APP_ENV"),
+    os.getenv("NODE_ENV") or _backend_env.get("NODE_ENV"),
+)
 if _configured_env not in {"development", "dev", "local", "test"}:
     load_dotenv(BACKEND_ROOT.parent / ".env", override=False)
 
@@ -104,7 +112,7 @@ class Settings:
     def __init__(self) -> None:
         self.root_dir: Path = BACKEND_ROOT
         self.port: int = int(os.getenv("PORT", "5006"))
-        self.env: str = os.getenv("NODE_ENV", os.getenv("APP_ENV", "development"))
+        self.env: str = _resolve_runtime_env(os.getenv("APP_ENV"), os.getenv("NODE_ENV"))
         self.frontend_url: str = os.getenv("FRONTEND_URL", "http://localhost:5174").strip() or "http://localhost:5174"
         self.backend_url: str = os.getenv("BACKEND_URL", f"http://127.0.0.1:{self.port}").strip() or f"http://127.0.0.1:{self.port}"
         self.cors_origin_raw: str = (os.getenv("CORS_ORIGINS") or os.getenv("CORS_ORIGIN") or "").strip()
@@ -117,7 +125,7 @@ class Settings:
             or os.getenv("TENANT_CONTEXT_HMAC_SECRET", "").strip()
         )
         if not self.jwt_secret:
-            if self.env.lower() == "production":
+            if self.is_production:
                 raise RuntimeError("JWT_SECRET must be set in the environment.")
             server_env = BACKEND_ROOT.parent / "server" / ".env"
             server_secret = (

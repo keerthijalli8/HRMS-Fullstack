@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { apiClient, getStoredToken } from "../../../api/index.js";
+import { appConfirm } from "../../../components/AppDialog.jsx";
 import { subscribeLiveSync } from "../../../services/liveSync.js";
 import { useAuth } from "../../../auth/AuthContext.jsx";
 import {
@@ -251,9 +252,10 @@ export default function Permissions() {
         : selectedPerson?.name || "selected user";
 
     if (
-      !window.confirm(
+      !(await appConfirm(
         "Save permissions for " + targetDescription + "?",
-      )
+        { title: "Save Permissions", confirmLabel: "Save" }
+      ))
     ) {
       return;
     }

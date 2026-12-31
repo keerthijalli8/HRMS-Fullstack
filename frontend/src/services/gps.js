@@ -290,67 +290,8 @@ export function normalizeGpsLocation(raw, { workMode = 'Office', officeKey = DEF
   };
 }
 
-export function buildFallbackGpsLocation({
-  workMode = 'Office',
-  officeKey = DEFAULT_OFFICE_KEY,
-  offsetMeters = 45,
-  reason = '',
-} = {}) {
-  const office = resolveOffice(officeKey);
-  let baseLat = office.lat;
-  let baseLng = office.lng;
-  let defaultAddr = `${office.name}, ${office.city}`;
-  let areaCity = office.city === 'Hyderabad' ? 'HITEC City, Hyderabad' : `${office.city}, ${office.state}`;
-
-  if (workMode === 'Work from home' || workMode === 'WFH' || workMode === 'wfh') {
-    baseLat = 17.4612;
-    baseLng = 78.3582;
-    defaultAddr = 'Kondapur WFH · Fallback GPS (Enable device location for exact pin)';
-    areaCity = 'Kondapur, Telangana';
-  } else if (workMode === 'Remote' || workMode === 'remote') {
-    baseLat = 17.4239;
-    baseLng = 78.4738;
-    defaultAddr = 'Remote Location · Fallback GPS (Enable device location for exact pin)';
-    areaCity = 'Hyderabad, Telangana';
-  }
-
-  const latOffset = (offsetMeters / 111111) * (Math.random() > 0.5 ? 1 : -1) * 0.5;
-  const lngOffset =
-    (offsetMeters / (111111 * Math.cos((baseLat * Math.PI) / 180))) * (Math.random() > 0.5 ? 1 : -1) * 0.5;
-  const lat = Number((baseLat + latOffset).toFixed(6));
-  const lng = Number((baseLng + lngOffset).toFixed(6));
-  const evalRes = evaluateGeofenceUnified({ latitude: lat, longitude: lng }, office);
-  const nowIso = new Date().toISOString();
-
-  return {
-    ok: true,
-    latitude: lat,
-    longitude: lng,
-    lat,
-    lng,
-    lon: lng,
-    accuracy: 25,
-    isSimulated: true,
-    source: 'simulated_gps',
-    shared: true,
-    workMode,
-    address: defaultAddr,
-    label: defaultAddr,
-    areaCity,
-    inGeofence: evalRes.isInside,
-    distanceMeters: evalRes.distanceMeters,
-    geofence: {
-      isInside: evalRes.isInside,
-      distanceMeters: evalRes.distanceMeters,
-      office: evalRes.office,
-      status: evalRes.status,
-      message: evalRes.message,
-    },
-    fallbackReason: reason || 'Fallback GPS location (enable Location permission for live coordinates)',
-    gpsFallbackReason: reason || 'Fallback GPS location (enable Location permission for live coordinates)',
-    capturedAt: nowIso,
-    timestamp: nowIso,
-  };
+export function buildFallbackGpsLocation() {
+  throw new Error('Simulated fallback GPS coordinates are disabled. Enable live device location and try again.');
 }
 
 function requestBrowserPosition(options) {
@@ -367,17 +308,14 @@ export async function captureUnifiedGpsLocation({
   officeKey = DEFAULT_OFFICE_KEY,
   timeoutMs = 8000,
   highAccuracy = true,
-  simulatedOffset = 45,
-  allowFallback = true,
+  allowFallback = false,
 } = {}) {
   if (typeof window !== 'undefined' && window.isSecureContext === false) {
-    if (!allowFallback) throw new Error('Location access requires HTTPS or localhost.');
-    return buildFallbackGpsLocation({ workMode, officeKey, offsetMeters: simulatedOffset, reason: 'insecure_context' });
+    throw new Error('Location access requires HTTPS or localhost.');
   }
 
   if (typeof navigator === 'undefined' || !navigator.geolocation) {
-    if (!allowFallback) throw new Error('GPS is unavailable in this browser.');
-    return buildFallbackGpsLocation({ workMode, officeKey, offsetMeters: simulatedOffset, reason: 'unsupported' });
+    throw new Error('GPS is unavailable in this browser.');
   }
 
   let position;
@@ -403,20 +341,12 @@ export async function captureUnifiedGpsLocation({
     }
     if (!position) {
       const reason = err?.code === 1 ? 'denied' : err?.code === 3 ? 'timeout' : 'unavailable';
-      if (!allowFallback) {
-        const messages = {
-          denied: 'Location permission was denied. Enable location access and try again.',
-          timeout: 'The GPS request timed out. Please try again.',
-          unavailable: 'GPS is unavailable right now. Please try again.',
-        };
-        throw new Error(messages[reason] || err?.message || 'Unable to capture GPS location.');
-      }
-      return buildFallbackGpsLocation({
-        workMode,
-        officeKey,
-        offsetMeters: simulatedOffset,
-        reason: err?.message || reason,
-      });
+      const messages = {
+        denied: 'Location permission was denied. Enable location access and try again.',
+        timeout: 'The GPS request timed out. Please try again.',
+        unavailable: 'GPS is unavailable right now. Please try again.',
+      };
+      throw new Error(messages[reason] || err?.message || 'Unable to capture GPS location.');
     }
   }
 

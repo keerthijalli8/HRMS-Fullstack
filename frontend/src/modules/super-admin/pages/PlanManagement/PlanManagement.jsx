@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { subscribeLiveSync } from "../../../../services/liveSync.js";
+import { appConfirm } from "../../../../components/AppDialog.jsx";
 import {
   ArrowLeft,
   ArrowDownRight,
@@ -518,17 +519,6 @@ export default function PlanManagement() {
         (!selectedOrganization || item.organization === selectedOrganization);
     });
   }, [activityRecords, query, selectedActivityId, selectedActivityType, selectedPlanName, selectedOrganization]);
-  const visibleRenewals = useMemo(() => {
-    if (backend) return [];
-    const term = query.trim().toLowerCase();
-    return DEMO_RENEWALS.filter((item) =>
-      (!selectedRenewalId || item.id === selectedRenewalId) &&
-      (!selectedPlanName || item.planName === selectedPlanName) &&
-      (!selectedOrganization || item.organization === selectedOrganization) &&
-      (!statusFilter || item.status === statusFilter) &&
-      `${item.organization} ${item.planName} ${item.status}`.toLowerCase().includes(term)
-    );
-  }, [query, selectedRenewalId, selectedPlanName, selectedOrganization, statusFilter, backend]);
   const renewalDisplayRows = useMemo(() => [
     ...upcomingRenewals.map((item) => ({
       id: item.tenantId || item.key,
@@ -542,6 +532,16 @@ export default function PlanManagement() {
     ...(backend ? [] : DEMO_RENEWALS),
   ].sort((a, b) => String(a.renewalDate || "").localeCompare(String(b.renewalDate || ""))),
     [upcomingRenewals, backend]);
+  const visibleRenewals = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    return renewalDisplayRows.filter((item) =>
+      (!selectedRenewalId || item.id === selectedRenewalId) &&
+      (!selectedPlanName || item.planName === selectedPlanName) &&
+      (!selectedOrganization || item.organization === selectedOrganization) &&
+      (!statusFilter || item.status === statusFilter) &&
+      `${item.organization} ${item.planName} ${item.status}`.toLowerCase().includes(term)
+    );
+  }, [renewalDisplayRows, query, selectedRenewalId, selectedPlanName, selectedOrganization, statusFilter]);
 
   const activePlan = plans.find((plan) => String(plan.id) === selectedPlanId)
     || plans.find((plan) => plan.name === selectedPlanName)
@@ -892,7 +892,7 @@ export default function PlanManagement() {
       setPlanDialog(null);
       return;
     }
-    if (!window.confirm(`Delete the "${plan.name}" plan?`)) return;
+    if (!(await appConfirm(`Delete the "${plan.name}" plan?`, { title: "Delete Plan", confirmLabel: "Delete", destructive: true }))) return;
     if (hasBackendSession() && String(plan.id).startsWith("PLN")) {
       try {
         await apiClient.delete(`/v1/platform/plans/${encodeURIComponent(plan.id)}`);
@@ -997,7 +997,7 @@ export default function PlanManagement() {
     viewPlan?.selectedDashboardIds?.includes(dashboard.id)
   );
   const activeActivityRecord = activityRecords.find((item) => item.id === selectedActivityId);
-  const activeRenewalRecord = DEMO_RENEWALS.find((item) => item.id === selectedRenewalId);
+  const activeRenewalRecord = renewalDisplayRows.find((item) => item.id === selectedRenewalId);
 
   const activeFilterLabels = [
     statusFilter && `Status: ${statusFilter}`,

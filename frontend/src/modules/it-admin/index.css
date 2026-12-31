@@ -140,8 +140,13 @@ html.dark .mod-it,
 }
 
 .mod-it ::selection {
-  background-color: var(--accent-soft);
-  color: var(--ink);
+  background-color: var(--selection-bg, #0f766e);
+  color: var(--selection-ink, #ffffff);
+}
+
+.mod-it ::-moz-selection {
+  background-color: var(--selection-bg, #0f766e);
+  color: var(--selection-ink, #ffffff);
 }
 
 /* ============================================================

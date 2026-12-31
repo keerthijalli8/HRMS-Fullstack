@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { CalendarCheck, CalendarDays, Check, Clock3, Edit3, History, Plus, Save, Settings2, SlidersHorizontal, Trash2, UserPlus, X } from "lucide-react";
 import { apiClient, hasBackendSession } from "../../../api/index.js";
+import { appAlert, appConfirm } from "../../../components/AppDialog.jsx";
 import { useAuth } from "../../../auth/AuthContext.jsx";
 import { readAdminProfile } from "../services/adminProfile";
 import { DEFAULT_ATTENDANCE_SETTINGS, readAttendanceSettings, saveAttendanceSettings } from "../services/attendanceSettings";
@@ -132,7 +133,7 @@ export default function HrConfiguration() {
     } catch (error) { setNotice(error.message); }
   };
   const addHoliday = (event) => { event.preventDefault(); const next = { ...holidayDraft, id: holidayDraft.id || `holiday-${Date.now()}`, createdBy: holidayDraft.createdBy || adminName() }; setHolidays((current) => holidayDraft.id ? current.map((item) => item.id === holidayDraft.id ? next : item) : [...current, next]); commit("Holiday calendar", holidayDraft.id ? "Existing holiday" : "None", next.name, () => {}); setHolidayDraft(emptyHoliday); setShowHolidayForm(false); };
-  const removeHoliday = (id) => { if (!window.confirm("Delete this holiday?")) return; setHolidays((current) => current.filter((item) => item.id !== id)); commit("Holiday calendar", "Holiday record", "Deleted", () => {}); };
+  const removeHoliday = async (id) => { if (!(await appConfirm("Delete this holiday?", { title: "Delete Holiday", confirmLabel: "Delete", destructive: true }))) return; setHolidays((current) => current.filter((item) => item.id !== id)); commit("Holiday calendar", "Holiday record", "Deleted", () => {}); };
   const summary = useMemo(() => [{ label: "Attendance Rules Configured", value: Object.values(attendance).filter(Boolean).length, filter: "attendance", icon: Settings2 }, { label: "Active Shifts", value: shifts.filter((item) => item.status === "Active").length, filter: "shifts", icon: Clock3 }, { label: "Active Leave Types", value: activeLeaves, filter: "leave", icon: CalendarDays }, { label: `Total Holidays ${year}`, value: yearHolidays, filter: "holidays", icon: CalendarDays }], [attendance, shifts, activeLeaves, yearHolidays, year]);
   return <div className="hr-config-page"><PageHeader eyebrow="HRMS / ADMINISTRATION" title="HR Configuration" description="Centralize attendance rules, employee shifts, leave policies and holiday calendars used by your existing HR modules." action={<span className={`hr-config-access ${canEdit ? "allowed" : "restricted"}`}>{canEdit ? "Authorized administrator" : "View only"}</span>} />
     <SectionCard title="HR Configuration submodules" description="Open the employee-facing HR modules connected to these configuration settings."><div className="hr-submodule-grid"><button type="button" className="hr-submodule-card" onClick={() => navigate("/admin/attendance")}><span className="hr-submodule-icon"><CalendarCheck size={20} /></span><span><strong>Attendance</strong><small>View attendance records, status and holiday schedules.</small></span><span className="hr-submodule-link">Open page</span></button><button type="button" className="hr-submodule-card" onClick={() => navigate("/admin/leaves")}><span className="hr-submodule-icon"><CalendarDays size={20} /></span><span><strong>Leave Management</strong><small>Review leave applications, balances and approvals.</small></span><span className="hr-submodule-link">Open page</span></button></div></SectionCard>
@@ -250,17 +251,29 @@ function ShiftConfig({ shifts, setShifts, employees = [], assignments = [], setA
   const toggleShiftStatus = async (item) => {
     const nextStatus = item.status === "Active" ? "Inactive" : "Active";
     if (hasBackendSession() && !String(item.id).startsWith("shift-")) {
-      await apiClient.patch(`/v1/shifts/${encodeURIComponent(item.id)}`, {
-        isActive: nextStatus === "Active" ? 1 : 0,
-      }).catch(() => {});
+      try {
+        await apiClient.patch(`/v1/shifts/${encodeURIComponent(item.id)}`, {
+          isActive: nextStatus === "Active" ? 1 : 0,
+        });
+      } catch (err) {
+        console.error("Failed to update shift status:", err);
+        appAlert(err?.message || "Failed to update shift status.", "Shift Error");
+        return;
+      }
     }
     setShifts((current) => current.map((row) => row.id === item.id ? { ...row, status: nextStatus } : row));
   };
 
   const removeShift = async (item) => {
-    if (!window.confirm(`Delete shift "${item.name}"?`)) return;
+    if (!(await appConfirm(`Delete shift "${item.name}"?`, { title: "Delete Shift", confirmLabel: "Delete", destructive: true }))) return;
     if (hasBackendSession() && !String(item.id).startsWith("shift-")) {
-      await apiClient.delete(`/v1/shifts/${encodeURIComponent(item.id)}`).catch(() => {});
+      try {
+        await apiClient.delete(`/v1/shifts/${encodeURIComponent(item.id)}`);
+      } catch (err) {
+        console.error("Failed to delete shift:", err);
+        appAlert(err?.message || "Failed to delete shift.", "Shift Error");
+        return;
+      }
     }
     setShifts((current) => current.filter((row) => row.id !== item.id));
     commit("Shift policy", item.name, "Deleted", () => {});

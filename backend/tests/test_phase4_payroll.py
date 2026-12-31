@@ -238,7 +238,7 @@ def test_full_payroll_calculation_lifecycle_bonus_lop_benefit_reimb_and_pdf(payr
 
     # Lock again and mark Paid (terminal)
     assert c.patch(f"/api/v1/payroll/runs/{run_id}/status", headers=hr1, json={"status": "Locked"}).status_code == 200
-    assert c.patch(f"/api/v1/payroll/runs/{run_id}/status", headers=hr1, json={"status": "Paid"}).status_code == 200
+    assert c.patch(f"/api/v1/payroll/runs/{run_id}/status", headers=hr1, json={"status": "Paid", "paymentReference": "UTR-TEST-001"}).status_code == 200
     assert c.patch(f"/api/v1/payroll/runs/{run_id}/status", headers=adm1, json={"status": "Approved", "comment": "No undo"}).status_code == 409
 
     # 8. Backend PDF payslip download & RBAC
@@ -330,7 +330,11 @@ def test_recurring_monthly_payroll_preserves_prior_months_and_filters(payroll_cl
         ("Locked", hr1),
         ("Paid", hr1),
     ]:
-        res = c.patch(f"/api/v1/payroll/runs/{nov_id}/status", headers=hdrs, json={"status": next_st})
+        res = c.patch(
+            f"/api/v1/payroll/runs/{nov_id}/status",
+            headers=hdrs,
+            json={"status": next_st, **({"paymentReference": "UTR-NOV-001"} if next_st == "Paid" else {})},
+        )
         assert res.status_code == 200, res.text
 
     # 2. Create December 2026

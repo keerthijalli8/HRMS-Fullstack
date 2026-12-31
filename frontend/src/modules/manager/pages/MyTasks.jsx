@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { apiClient, hasBackendSession } from '../../../api/index.js';
 import { useLiveRefresh } from '../../../hooks/useLiveData.js';
 import { useAuth } from '../../../auth/AuthContext.jsx';
+import { appConfirm } from '../../../components/AppDialog.jsx';
 import Card from '../components/Card';
 import Kpi from '../components/Kpi';
 import Drawer from '../components/Drawer';
@@ -96,9 +97,9 @@ export default function MyTasks({ onTriggerToast }) {
     );
   };
 
-  const handleDeleteTask = (taskId) => {
+  const handleDeleteTask = async (taskId) => {
     const target = tasks.find((t) => t.id === taskId);
-    if (!window.confirm(`Delete "${target?.title}"?`)) return;
+    if (!(await appConfirm(`Delete "${target?.title}"?`, { title: "Delete Task", confirmLabel: "Delete", destructive: true }))) return;
     saveTask(() => apiClient.delete(`/v1/tasks/${encodeURIComponent(taskId)}`), `Deleted "${target?.title}"`);
   };
 

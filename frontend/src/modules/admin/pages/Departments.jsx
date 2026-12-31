@@ -5,6 +5,7 @@ import { apiClient, hasBackendSession } from "../../../api/index.js";
 import { deleteDepartmentInApi, fetchDepartmentHierarchy, getFallbackDepartmentHierarchy, saveDepartment } from "../services/departmentHierarchy";
 import { downloadCsv } from "../utils/downloadCsv";
 import { subscribeLiveSync } from "../../../services/liveSync.js";
+import { appConfirm } from "../../../components/AppDialog.jsx";
 import "../style/Department.css";
 
 const PAGE_SIZE = 8;
@@ -140,7 +141,7 @@ export default function Departments() {
 
   const handleDeleteDepartment = async (event, department) => {
     event.stopPropagation();
-    if (!window.confirm(`Delete department ${department.name}?`)) return;
+    if (!(await appConfirm(`Delete department ${department.name}?`, { title: "Delete Department", confirmLabel: "Delete", destructive: true }))) return;
     await deleteDepartmentInApi(department.id || department.name);
     if (String(selectedDeptKey) === String(department.id || department.name)) {
       setSelectedDeptKey(null);

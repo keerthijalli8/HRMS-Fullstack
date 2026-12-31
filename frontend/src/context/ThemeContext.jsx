@@ -161,16 +161,6 @@ export function ThemeProvider({ children }) {
       const localKey = getLocalThemeStorageKey(activeKey);
       const serverKey = getServerThemeStateKey(activeKey);
 
-      if (userKey && hasBackendSession()) {
-        const headers = await buildHeaders({ 'Content-Type': 'application/json' }, true);
-        const res = await fetch(`${API_BASE}/state/${encodeURIComponent(serverKey)}`, {
-          method: 'PUT',
-          headers,
-          body: JSON.stringify({ value: normalized }),
-        });
-        await handleResponse(res);
-      }
-
       runWithoutStateSync(() => {
         try {
           if (localKey) window.localStorage.setItem(localKey, normalized);
@@ -182,6 +172,17 @@ export function ThemeProvider({ children }) {
 
       setThemeState(normalized);
       applyThemeToDocument(normalized);
+
+      if (userKey && hasBackendSession()) {
+        const headers = await buildHeaders({ 'Content-Type': 'application/json' }, true);
+        const res = await fetch(`${API_BASE}/state/${encodeURIComponent(serverKey)}`, {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({ value: normalized }),
+        });
+        await handleResponse(res);
+      }
+
       return normalized;
     } finally {
       setIsSaving(false);

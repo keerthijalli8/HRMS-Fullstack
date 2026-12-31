@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { appConfirm } from "../../../../components/AppDialog.jsx";
 import { Link, Navigate } from "react-router-dom";
 import {
   ArrowDown,
@@ -128,8 +129,8 @@ export default function CompanyThemeBuilder() {
       setMessage("Unable to save the theme in browser storage.");
     }
   };
-  const reset = () => {
-    if (!window.confirm("Reset this company's theme settings to defaults?")) return;
+  const reset = async () => {
+    if (!(await appConfirm("Reset this company's theme settings to defaults?", { title: "Reset Theme", confirmLabel: "Reset", destructive: true }))) return;
     const defaults = {
       ...DEFAULT_COMPANY_THEME,
       widgets: COMPANY_WIDGETS

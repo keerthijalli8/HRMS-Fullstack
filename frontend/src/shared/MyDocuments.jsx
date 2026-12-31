@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { API_BASE, apiClient, buildHeaders } from '../api/client.js';
 import { useLiveData } from '../hooks/useLiveData.js';
 import { Button, DataTable, Field, Message, Panel, Tag } from './ui.jsx';
+import { appConfirm } from '../components/AppDialog.jsx';
 
 const CATEGORIES = ['Identity', 'Employment', 'Education', 'Policies', 'Payroll tax', 'Personal'];
 const LIMIT_MB = 5;
@@ -57,7 +58,7 @@ export default function MyDocuments({ currentUserId }) {
   };
 
   const remove = async (doc) => {
-    if (!window.confirm(`Delete ${doc.name}?`)) return;
+    if (!(await appConfirm(`Delete ${doc.name}?`, { title: "Delete Document", confirmLabel: "Delete", destructive: true }))) return;
     try {
       await apiClient.delete(`/v1/documents/${encodeURIComponent(doc.id)}`);
       setMessage({ success: `${doc.name} was deleted.` });

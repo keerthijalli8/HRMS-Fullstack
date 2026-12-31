@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Download, FileText, Pencil, Play, Printer, RefreshCw } from "lucide-react";
 import { jsPDF } from "jspdf";
-import { apiClient, hasBackendSession } from "../../../api/index.js";
+import { apiClient, getStoredToken, hasBackendSession } from "../../../api/index.js";
+import { appConfirm, appPrompt } from "../../../components/AppDialog.jsx";
 import { readEmployeeRecords, syncEmployeeRecordsFromApi } from "../services/employeeRecords";
 import { calculateSalary, SALARY_COMPONENT_KEYS, serializeSalaryStructure, validateSalaryStructure } from "../services/payrollCalculations";
 import { downloadCsv } from "../utils/downloadCsv";
@@ -211,7 +212,7 @@ export default function Payroll() {
 
   const finalizeRun = async () => {
     if (!actualRun || actualRun.status === "approved" || actualRun.status === "Approved" || actualRun.status === "finalized") return;
-    if (!window.confirm(`Approve and finalize payroll for ${period.slice(0, 7)}? This locks the payroll run for editing.`)) return;
+    if (!(await appConfirm(`Approve and finalize payroll for ${period.slice(0, 7)}? This locks the payroll run for editing.`, { title: "Approve Payroll Run", confirmLabel: "Approve" }))) return;
     setBusy(true); setError("");
     const targetBackendId = actualRun.backendRunId || run?.backendRunId || actualRun.id;
     try {
@@ -234,10 +235,10 @@ export default function Payroll() {
     if (!runItem?.id || !hasBackendSession()) return;
     let comment = "";
     if (action === "approve") {
-      if (!window.confirm(`Grant Admin Final Approval for ${runItem.payPeriod || runItem.pay_period} (${runItem.id})? Status will become Approved (not Paid).`)) return;
+      if (!(await appConfirm(`Grant Admin Final Approval for ${runItem.payPeriod || runItem.pay_period} (${runItem.id})? Status will become Approved (not Paid).`, { title: "Admin Final Approval", confirmLabel: "Approve" }))) return;
       comment = "Final Admin approval";
     } else {
-      const reason = window.prompt(`Enter rejection reason for ${runItem.payPeriod || runItem.pay_period} (${runItem.id}):`);
+      const reason = await appPrompt(`Enter rejection reason for ${runItem.payPeriod || runItem.pay_period} (${runItem.id}):`, "", { title: "Reject Payroll Run", required: true });
       if (!reason || reason.trim().length < 3) {
         setError("Rejection reason must be at least 3 characters.");
         return;
@@ -269,7 +270,7 @@ export default function Payroll() {
 
   const initiateDeposit = async (runItem) => {
     if (!runItem?.id || !hasBackendSession()) return;
-    if (!window.confirm(`Initiate deposit for ${runItem.payPeriod || runItem.pay_period} (${runItem.id})? Status will move to Processing until bank payment is confirmed.`)) return;
+    if (!(await appConfirm(`Initiate deposit for ${runItem.payPeriod || runItem.pay_period} (${runItem.id})? Status will move to Processing until bank payment is confirmed.`, { title: "Initiate Deposit", confirmLabel: "Initiate" }))) return;
     setBusy(true); setError(""); setNotice("");
     try {
       const res = await apiClient.post(`/v1/payroll/runs/${encodeURIComponent(runItem.id)}/deposit`, {});
@@ -285,12 +286,12 @@ export default function Payroll() {
 
   const confirmRunPayment = async (runItem) => {
     if (!runItem?.id || !hasBackendSession()) return;
-    const ref = window.prompt(`Enter verified bank transaction reference for ${runItem.payPeriod || runItem.pay_period} (${runItem.id}):`);
+    const ref = await appPrompt(`Enter verified bank transaction reference for ${runItem.payPeriod || runItem.pay_period} (${runItem.id}):`, "", { title: "Confirm Bank Payment", required: true });
     if (!ref || ref.trim().length < 3) {
       setError("A valid bank transaction reference (at least 3 characters) is required.");
       return;
     }
-    const method = window.prompt("Payment method:", "Bank Transfer") || "Bank Transfer";
+    const method = (await appPrompt("Payment method:", "Bank Transfer", { title: "Payment Method" })) || "Bank Transfer";
     setBusy(true); setError(""); setNotice("");
     try {
       await apiClient.post(`/v1/payroll/runs/${encodeURIComponent(runItem.id)}/confirm-payment`, {
@@ -409,10 +410,10 @@ export default function Payroll() {
 
   const updatePayment = async (row, nextStatus) => {
     if (nextStatus === "Paid") {
-      if (!window.confirm("Confirm that you verified this payment against a completed bank or payment transaction?")) return;
-      const reference = window.prompt("Enter the verified transaction reference to confirm this payment:");
+      if (!(await appConfirm("Confirm that you verified this payment against a completed bank or payment transaction?", { title: "Confirm Payment", confirmLabel: "Confirm" }))) return;
+      const reference = await appPrompt("Enter the verified transaction reference to confirm this payment:", "", { title: "Transaction Reference", required: true });
       if (!reference?.trim()) return;
-      const method = window.prompt("Payment method (for example, bank transfer):", "Bank transfer");
+      const method = await appPrompt("Payment method (for example, bank transfer):", "Bank transfer", { title: "Payment Method" });
       const saved = readPayroll();
       saved.payments[row.id] = { status: "Paid", transaction_reference: reference.trim(), payment_method: method || "Bank transfer", payment_date: new Date().toISOString().slice(0, 10) };
       savePayroll(saved);

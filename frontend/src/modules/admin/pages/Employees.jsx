@@ -1,5 +1,6 @@
 
 import { useEffect, useMemo, useState } from "react";
+import { appAlert, appConfirm } from "../../../components/AppDialog.jsx";
 import {
   Users,
   UserRound,
@@ -471,7 +472,7 @@ function Employees() {
     const requiredFields = ["name", "role", "designation", "department", "email"];
     if (isCreatingEmployee) requiredFields.push("id");
     if (requiredFields.some((field) => !String(employeeDraft[field] || "").trim())) {
-      alert("Please fill in Employee ID, Name, Role, Designation, Department, and Email.");
+      appAlert("Please fill in Employee ID, Name, Role, Designation, Department, and Email.", "Missing Required Fields");
       return;
     }
 
@@ -479,11 +480,11 @@ function Employees() {
       const normalizedId = employeeDraft.id.trim();
       const normalizedEmail = employeeDraft.email.trim().toLowerCase();
       if (employeeData.some((employee) => String(employee.id || "").toLowerCase() === normalizedId.toLowerCase())) {
-        alert("An employee with this ID already exists.");
+        appAlert("An employee with this ID already exists.", "Duplicate Employee ID");
         return;
       }
       if (employeeData.some((employee) => String(employee.email || "").trim().toLowerCase() === normalizedEmail)) {
-        alert("An employee with this email already exists.");
+        appAlert("An employee with this email already exists.", "Duplicate Email");
         return;
       }
 
@@ -503,7 +504,7 @@ function Employees() {
             createdEmployee = normalizeBackendEmployee(res.data);
           }
         } catch (err) {
-          alert(err?.message || "Failed to create employee in database.");
+          appAlert(err?.message || "Failed to create employee in database.", "Create Failed");
           return;
         }
       }
@@ -555,18 +556,22 @@ function Employees() {
       });
     } catch (error) {
       console.error("Unable to record the employee change in audit history.", error);
-      alert("Employee changes were not applied because the audit entry could not be saved.");
+      appAlert("Employee changes were not applied because the audit entry could not be saved.", "Audit Error");
       return;
     }
 
-    updateEmployeeInApi(updatedEmployee.id, updatedEmployee).catch((err) => {
-      console.warn("Failed to persist employee update to backend:", err);
-    });
-    setEmployeeData((current) => current.map((employee) =>
-      employee.id === updatedEmployee.id ? updatedEmployee : employee
-    ));
-    setSelectedEmployee(updatedEmployee);
-    setIsEditingEmployee(false);
+    updateEmployeeInApi(updatedEmployee.id, updatedEmployee)
+      .then(() => {
+        setEmployeeData((current) => current.map((employee) =>
+          employee.id === updatedEmployee.id ? updatedEmployee : employee
+        ));
+        setSelectedEmployee(updatedEmployee);
+        setIsEditingEmployee(false);
+      })
+      .catch((err) => {
+        console.error("Failed to persist employee update to backend:", err);
+        appAlert(err?.message || "Failed to save employee changes to the backend.", "Save Failed");
+      });
   };
 
   const closeEmployeeProfile = () => {
@@ -575,9 +580,9 @@ function Employees() {
     setIsEditingEmployee(false);
   };
 
-  const handleDeleteEmployee = () => {
+  const handleDeleteEmployee = async () => {
     if (!selectedEmployee) return;
-    if (!window.confirm(`Delete employee ${selectedEmployee.name} (${selectedEmployee.id})?`)) {
+    if (!(await appConfirm(`Delete employee ${selectedEmployee.name} (${selectedEmployee.id})?`, { title: "Delete Employee", confirmLabel: "Delete", destructive: true }))) {
       return;
     }
     const target = selectedEmployee;
@@ -595,7 +600,8 @@ function Employees() {
       console.warn("Unable to record employee deletion audit log:", error);
     }
     deleteEmployeeInApi(target.id).catch((err) => {
-      console.warn("Failed to delete employee in backend:", err);
+      console.error("Failed to delete employee in backend:", err);
+      appAlert(err?.message || "Failed to delete employee in the backend.", "Delete Failed");
     });
     setEmployeeData((current) => current.filter((employee) => employee.id !== target.id));
     closeEmployeeProfile();

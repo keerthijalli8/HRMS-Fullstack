@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.security import AppError, CurrentUser, require_hr
+from app.core.security import AppError, CurrentUser, require_hr, require_verified_tenant_context
 from app.services.offer_delivery import release_offer_to_employee_and_mail
 
 router = APIRouter(tags=["Recruitment & Offboarding"])
@@ -49,6 +49,7 @@ def release_offer_letter(
     user: CurrentUser = Depends(require_hr),
     db: Session = Depends(get_db),
 ):
+    tenant_id = require_verified_tenant_context(db, user)
     offer_data: dict[str, Any] = payload.model_dump(
         exclude={"syncEmployeeInfo", "sendEmail", "pdfBase64", "pdfFileName", "pdfMimeType"}
     )
@@ -57,6 +58,7 @@ def release_offer_letter(
             db,
             offer=offer_data,
             actor_id=user.employee_id,
+            tenant_id=tenant_id,
             sync_employee_info=payload.syncEmployeeInfo,
             send_email=payload.sendEmail,
             pdf_base64=payload.pdfBase64,

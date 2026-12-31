@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiClient, API_BASE, hasBackendSession } from '../../../api/index.js';
 import { buildHeaders } from '../../../api/client.js';
+import { appConfirm } from '../../../components/AppDialog.jsx';
 import { Icon } from './Icon.jsx';
 import { openLinkedInJobShare, shareCareerLink } from '../../../utils/careersShare.js';
 import { logEvent } from '../services/auditService.js';
@@ -575,7 +576,7 @@ export function Recruitment({ currentUser, onTriggerToast }) {
   };
 
   const handleCloseJob = async (job) => {
-    if (!window.confirm(`Close and permanently remove "${job.title}" (${job.id})?`)) return;
+    if (!(await appConfirm(`Close and permanently remove "${job.title}" (${job.id})?`, { title: "Close Job Opening", confirmLabel: "Remove", destructive: true }))) return;
     if (hasBackendSession() && String(job.id).startsWith('JOB_')) {
       try {
         await apiClient.delete(`/v1/recruitment/jobs/${encodeURIComponent(job.id)}`);

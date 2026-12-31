@@ -9,6 +9,6 @@ export async function getCurrentLocation({ timeoutMs = 8000, workMode = 'Office'
     workMode,
     officeKey,
     timeoutMs,
-    allowFallback: true,
+    allowFallback: false,
   });
 }

@@ -5,6 +5,7 @@ import {
   createReimbursement,
   updateReimbursementStatus,
 } from "./payrollApi.js";
+import { appPrompt } from "../../components/AppDialog.jsx";
 
 const fmt = (n) =>
   `₹${Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -88,7 +89,13 @@ export function ReimbursementsView({ onTriggerToast }) {
     setError("");
     let extra = {};
     if (nextStatus === "Rejected") {
-      const reason = window.prompt("Enter rejection reason:");
+      const reason = await appPrompt("Enter rejection reason:", "", {
+        title: "Reject Reimbursement",
+        inputLabel: "Rejection Reason",
+        inputPlaceholder: "Provide a reason for rejecting this claim",
+        confirmLabel: "Reject",
+        required: true,
+      });
       if (!reason || !reason.trim()) return;
       extra = { reason: reason.trim() };
     }

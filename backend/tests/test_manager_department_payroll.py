@@ -206,7 +206,11 @@ def test_manager_department_payroll_isolation_and_workflow(dept_client: TestClie
 
     # Lock -> Mark Paid -> paidAmount matches netPayroll and paymentStatus == 'Paid'
     assert c.patch(f"/api/v1/payroll/runs/{run_id}/status", headers=adm, json={"status": "Locked"}).status_code == 200
-    assert c.patch(f"/api/v1/payroll/runs/{run_id}/status", headers=adm, json={"status": "Paid"}).status_code == 200
+    assert c.patch(
+        f"/api/v1/payroll/runs/{run_id}/status",
+        headers=adm,
+        json={"status": "Paid", "paymentReference": "UTR-TEST-20261231"},
+    ).status_code == 200
     after_paid = c.get("/api/v1/payroll/department-summary", headers=mgr).json()
     assert after_paid["history"][0]["paymentStatus"] == "Paid"
     assert after_paid["history"][0]["paidAmount"] == after_paid["history"][0]["totalNet"]

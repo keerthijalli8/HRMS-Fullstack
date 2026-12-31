@@ -323,6 +323,7 @@ def test_termination_last_working_day_and_login_and_exit_workflow(test_env):
                 department="Engineering",
                 designation="Developer",
                 role="EMPLOYEE",
+                organization_id="ORG-TEST",
                 is_active=1,
             )
         )

@@ -365,6 +365,78 @@ def list_documents(
     return {"count": len(items), "data": items}
 
 
+_DOC_MAX_BYTES = 5 * 1024 * 1024
+_DOC_ALLOWED_MIMES: dict[str, str] = {
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".doc": "application/msword",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".txt": "text/plain",
+}
+_DOC_BLOCKED_MIMES = {"text/html", "application/xhtml+xml", "image/svg+xml", "text/javascript", "application/javascript"}
+
+
+def _sanitize_vault_filename(raw_name: str, fallback: str = "document.pdf") -> str:
+    import os as _os
+    import re as _re
+    base = _os.path.basename(str(raw_name or "").replace("\\", "/")).strip()
+    cleaned = _re.sub(r"[^A-Za-z0-9._-]+", "_", base).strip("._")
+    return cleaned[:120] or fallback
+
+
+def _validate_doc_meta(name: str, meta: dict[str, Any]) -> dict[str, Any]:
+    import os as _os
+    safe_meta = dict(meta or {})
+    raw_data = safe_meta.get("pdfDataUrl") or safe_meta.get("fileDataUrl") or safe_meta.get("fileDataBase64")
+    if raw_data is None:
+        return safe_meta
+    if not isinstance(raw_data, str) or not raw_data.strip():
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Document binary payload is invalid.")
+
+    mime_from_header = None
+    b64_part = raw_data.strip()
+    if b64_part.lower().startswith("data:") and "," in b64_part:
+        header, b64_part = b64_part.split(",", 1)
+        mime_from_header = header[5:].split(";", 1)[0].strip().lower() or None
+
+    if mime_from_header and mime_from_header in _DOC_BLOCKED_MIMES:
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Active content (HTML/SVG/JS) is not allowed.")
+
+    raw_fname = str(safe_meta.get("originalFileName") or name or "document.pdf")
+    safe_fname = _sanitize_vault_filename(raw_fname, "document.pdf")
+    _, ext = _os.path.splitext(safe_fname.lower())
+    if ext not in _DOC_ALLOWED_MIMES:
+        raise AppError(
+            status.HTTP_400_BAD_REQUEST,
+            "Unsupported document type. Allowed: PDF, PNG, JPG, JPEG, WEBP, DOC, DOCX, TXT.",
+        )
+    expected_mime = _DOC_ALLOWED_MIMES[ext]
+    if mime_from_header and mime_from_header != expected_mime:
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Document MIME type does not match file extension.")
+
+    try:
+        raw_bytes = base64.b64decode(b64_part.strip(), validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid base64 document encoding.") from exc
+    if not raw_bytes:
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Document file cannot be empty.")
+    if len(raw_bytes) > _DOC_MAX_BYTES:
+        raise AppError(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Document exceeds the 5 MB upload limit.")
+
+    if ext == ".pdf" and not raw_bytes.startswith(b"%PDF-"):
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid PDF file content.")
+    if ext == ".png" and not raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid PNG file content.")
+    if ext in {".jpg", ".jpeg"} and not raw_bytes.startswith(b"\xff\xd8\xff"):
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid JPEG file content.")
+
+    safe_meta["originalFileName"] = safe_fname
+    return safe_meta
+
+
 @router.post("/documents", status_code=status.HTTP_201_CREATED)
 def upload_document(
     payload: DocumentCreate,
@@ -373,6 +445,7 @@ def upload_document(
 ):
     target_emp = (payload.employeeId or user.employee_id).strip()
     emp = _require_document_employee(db, user, target_emp)
+    validated_meta = _validate_doc_meta(payload.name.strip(), payload.meta or {})
     doc = EmployeeDocument(
         id=f"DOC_{secrets.token_hex(4)}",
         employee_id=target_emp,
@@ -383,7 +456,7 @@ def upload_document(
         status="Pending verification",
         expiry_date=payload.expiryDate,
         uploaded_by="Me" if target_emp == user.employee_id else user.employee_id,
-        meta_json=json.dumps(payload.meta or {}),
+        meta_json=json.dumps(validated_meta),
     )
     db.add(doc)
     db.commit()
@@ -416,21 +489,30 @@ def get_document_file(
     b64_part = raw_data.strip()
     if b64_part.lower().startswith("data:") and "," in b64_part:
         header, b64_part = b64_part.split(",", 1)
-        mime_from_header = header[5:].split(";", 1)[0].strip() or None
+        mime_from_header = header[5:].split(";", 1)[0].strip().lower() or None
+
+    if mime_from_header and mime_from_header in _DOC_BLOCKED_MIMES:
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Stored document type is not permitted.")
 
     try:
         raw_bytes = base64.b64decode(b64_part.strip(), validate=True)
     except (binascii.Error, ValueError) as exc:
         raise AppError(status.HTTP_400_BAD_REQUEST, "Stored document encoding is invalid.") from exc
 
-    file_name = str(meta.get("originalFileName") or doc.name or f"{doc.id}.pdf").replace('"', "")
+    file_name = _sanitize_vault_filename(str(meta.get("originalFileName") or doc.name or f"{doc.id}.pdf"), f"{doc.id}.pdf")
     _, inferred_mime = _infer_doc_file_info(file_name, meta)
-    media_type = mime_from_header or inferred_mime
-    disposition = "attachment" if download else "inline"
+    media_type = (mime_from_header or inferred_mime or "application/octet-stream").lower()
+    if media_type in _DOC_BLOCKED_MIMES:
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Stored document type is not permitted.")
+    allow_inline_pdf = (not download) and media_type == "application/pdf" and raw_bytes.startswith(b"%PDF-")
+    disposition = "inline" if allow_inline_pdf else "attachment"
     return Response(
         content=raw_bytes,
         media_type=media_type,
-        headers={"Content-Disposition": f'{disposition}; filename="{file_name}"'},
+        headers={
+            "Content-Disposition": f'{disposition}; filename="{file_name}"',
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 

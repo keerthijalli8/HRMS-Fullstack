@@ -27,15 +27,10 @@ export async function acquireDeviceLocation(preferredOffice = 'hyderabad', workM
     workMode,
     officeKey: preferredOffice,
     timeoutMs: 8000,
-    allowFallback: true,
+    allowFallback: false,
   });
 }
 
-export function getSimulatedLocation(officeOrKey = 'hyderabad', reason = '') {
-  const key = typeof officeOrKey === 'string' ? officeOrKey : officeOrKey?.id || 'hyderabad';
-  return buildFallbackGpsLocation({
-    workMode: 'Office',
-    officeKey: key,
-    reason,
-  });
+export function getSimulatedLocation() {
+  throw new Error('Simulated fallback GPS coordinates are disabled. Enable live device location and try again.');
 }

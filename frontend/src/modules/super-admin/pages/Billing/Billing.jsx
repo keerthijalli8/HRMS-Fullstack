@@ -11,6 +11,7 @@ import { downloadPdf } from "../../utils/pdfDownload";
 import { downloadAuthorizedCsv } from "../../utils/digitalSignature";
 import "./Billing.css";
 import { apiClient, getStoredToken, hasBackendSession } from "../../../../api/index.js";
+import { appConfirm } from "../../../../components/AppDialog.jsx";
 import { subscribeLiveSync } from "../../../../services/liveSync.js";
 import { notifySaveSuccess } from "../../utils/saveNavigation";
 import {
@@ -192,15 +193,16 @@ export default function Billing() {
     let active = true;
     const syncBilling = () => {
       if (!hasBackendSession()) return Promise.resolve();
+      const errors = [];
       return Promise.all([
-        apiClient.get("/v1/billing/invoices").catch(() => null),
-        apiClient.get("/v1/billing/credits").catch(() => null),
-        apiClient.get("/v1/tenants").catch(() => null),
+        apiClient.get("/v1/billing/invoices").catch((err) => { errors.push(err?.message || "invoices"); return null; }),
+        apiClient.get("/v1/billing/credits").catch((err) => { errors.push(err?.message || "credits"); return null; }),
+        apiClient.get("/v1/tenants").catch((err) => { errors.push(err?.message || "tenants"); return null; }),
       ]).then(([invRes, crRes, tenRes]) => {
         if (!active) return;
         const tenants = Array.isArray(tenRes?.data)
           ? tenRes.data.map((t) => ({ id: t.id, name: t.name, plan: t.planName, status: t.status }))
-          : readTenantRecords();
+          : [];
         if (Array.isArray(tenRes?.data)) {
           setTenantRecords(tenants);
         }
@@ -217,6 +219,9 @@ export default function Billing() {
             ...cr,
             tenantId: cr.tenantId || resolveTenantId(cr.company, tenants) || "",
           })));
+        }
+        if (errors.length) {
+          setCreditError(`Unable to load live billing data (${errors.join(", ")}). Showing last synced state.`);
         }
       });
     };
@@ -394,7 +399,7 @@ export default function Billing() {
   };
   const deleteInvoice = async (invoice) => {
     setMenuId(null);
-    if (!window.confirm(`Delete invoice ${invoice.id} for ${invoice.company}?`)) return;
+    if (!(await appConfirm(`Delete invoice ${invoice.id} for ${invoice.company}?`, { title: "Delete Invoice", confirmLabel: "Delete", destructive: true }))) return;
     const token = getStoredToken();
     if (token && !token.startsWith("hrms-test-only:")) {
       try {

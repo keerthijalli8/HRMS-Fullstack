@@ -17,6 +17,7 @@ from app.core.security import (
     HR_ROLES,
     AppError,
     CurrentUser,
+    _canonical_role,
     authenticate,
     active_task_assignee_filters,
     get_task_team_employee_ids,
@@ -51,13 +52,15 @@ def _normalize_system_role(raw_role: str | None, actor: CurrentUser) -> str:
             status.HTTP_400_BAD_REQUEST,
             f"Invalid system role '{raw_role}'. Must be one of: {', '.join(sorted(VALID_SYSTEM_ROLES))}.",
         )
-    if normalized == "SUPER_ADMIN" and actor.role != "SUPER_ADMIN":
+    canonical = _canonical_role(normalized)
+    actor_canonical = _canonical_role(actor.role)
+    if canonical == "SUPER_ADMIN" and actor_canonical != "SUPER_ADMIN":
         raise AppError(
             status.HTTP_403_FORBIDDEN,
             "Only Super Admin can assign the platform role.",
             {"code": "PLATFORM_ROLE_REQUIRED"},
         )
-    if normalized == "ADMIN" and (actor.role or "").strip().upper() not in {"SUPER_ADMIN", "ADMIN"}:
+    if canonical == "ADMIN" and actor_canonical not in {"SUPER_ADMIN", "ADMIN"}:
         raise AppError(
             status.HTTP_403_FORBIDDEN,
             "Only an Organization Admin can give someone the Admin role.",
@@ -315,7 +318,7 @@ def create_employee(
         existing_user = True
     created_initial_password: str | None = None
     if not existing_user:
-        initial_password = (payload.password or "").strip() or "Employee@123"
+        initial_password = (payload.password or "").strip() or secrets.token_urlsafe(12)
         created_initial_password = initial_password
         db.add(
             UserAccount(
@@ -400,7 +403,22 @@ def send_or_reset_employee_credentials(
     if not emp:
         raise AppError(status.HTTP_404_NOT_FOUND, "Employee not found.")
 
-    initial_password = (payload.password or "").strip() or "Employee@123"
+    target_canonical = _canonical_role(emp.role)
+    actor_canonical = _canonical_role(user.role)
+    if target_canonical == "SUPER_ADMIN" and actor_canonical != "SUPER_ADMIN":
+        raise AppError(
+            status.HTTP_403_FORBIDDEN,
+            "Only Super Admin can reset platform account credentials.",
+            {"code": "PLATFORM_ROLE_REQUIRED"},
+        )
+    if target_canonical == "ADMIN" and actor_canonical not in {"SUPER_ADMIN", "ADMIN"}:
+        raise AppError(
+            status.HTTP_403_FORBIDDEN,
+            "Only an Organization Admin can reset an Admin account's credentials.",
+            {"code": "ADMIN_ROLE_REQUIRED"},
+        )
+
+    initial_password = (payload.password or "").strip() or secrets.token_urlsafe(12)
     normalized_role = _normalize_system_role(payload.role, user) if payload.role else (emp.role or "EMPLOYEE")
     emp.is_active = 1
     emp.role = normalized_role
@@ -432,6 +450,7 @@ def send_or_reset_employee_credentials(
             )
         )
 
+    revoke_employee_sessions(db, emp.id, bump_token_version=True)
     db.commit()
 
     sent_meta = send_employee_credentials_email(
@@ -492,7 +511,7 @@ def update_employee(
         emp.designation = payload.designation.strip()
     # Saving a form sends the role back even when nobody touched it.
     if payload.role is not None and payload.role.strip().upper() != (emp.role or "").strip().upper():
-        if (emp.role or "").strip().upper() == "ADMIN":
+        if _canonical_role(emp.role) == "ADMIN":
             _normalize_system_role("ADMIN", user)
         normalized_role = _normalize_system_role(payload.role, user)
         emp.role = normalized_role
@@ -523,7 +542,14 @@ def update_employee(
         merged = profile_changes(json.loads(emp.profile_json or "{}"), payload.profile)
         emp.profile_json = json.dumps(merged)
 
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise AppError(
+            status.HTTP_409_CONFLICT,
+            "An employee with this email or unique attribute already exists.",
+        )
     return {"success": True, "id": emp.id, "data": _serialize_employee(emp)}
 
 

@@ -12,6 +12,7 @@ import {
 import { useAuth } from '../../../auth/AuthContext.jsx';
 import { useToast } from '../../../context/ToastContext.jsx';
 import { auditApi, authApi, faceApi } from '../../../api/index.js';
+import { appConfirm } from '../../../components/AppDialog.jsx';
 import { Card } from '../components/common/Card.jsx';
 import { SecondaryButton } from '../components/common/Buttons.jsx';
 import { StatusPill } from '../components/common/StatusPill.jsx';
@@ -99,7 +100,7 @@ export function AdminDashboard() {
   };
 
   const handleDeleteBiometrics = async (employeeId) => {
-    if (!window.confirm(`Permanently delete encrypted face vectors for ${employeeId}?`)) return;
+    if (!(await appConfirm(`Permanently delete encrypted face vectors for ${employeeId}?`, { title: "Delete Biometric Data", confirmLabel: "Delete", destructive: true }))) return;
     try {
       const res = await faceApi.deleteFace(employeeId);
       showToast(res.message, 'info');

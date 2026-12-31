@@ -3,7 +3,8 @@
  * All authoritative payroll data lives in PostgreSQL via FastAPI /api/v1/payroll/*.
  */
 
-import { apiClient, getStoredToken } from "../../api/index.js";
+import { apiClient } from "../../api/index.js";
+import { apiDownloadBlob } from "../../api/client.js";
 
 function qs(params = {}) {
   const sp = new URLSearchParams();
@@ -75,30 +76,18 @@ export const listPayslips = (params = {}) =>
   apiClient.get(`/v1/payroll/payslips${qs(params)}`);
 
 export async function downloadPayslipPdf(payslipId, fallbackFileName = "payslip.pdf") {
-  const token = getStoredToken();
-  const baseUrl = (import.meta?.env?.VITE_API_URL || "/api").replace(/\/$/, "");
-  const url = `${baseUrl}/v1/payroll/payslips/${encodeURIComponent(payslipId)}/pdf`;
-
-  const response = await fetch(url, {
-    method: "GET",
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
-  if (!response.ok) {
-    let message = `Failed to download payslip PDF (${response.status}).`;
-    try {
-      const err = await response.json();
-      message = err?.message || err?.error || message;
-    } catch {
-      // ignore non-json error bodies
-    }
-    throw new Error(message);
+  const { blob, filename } = await apiDownloadBlob(
+    `/v1/payroll/payslips/${encodeURIComponent(payslipId)}/pdf`,
+    { expectedContentType: "application/pdf" }
+  );
+  if (!blob || blob.size === 0) {
+    throw new Error("The downloaded payslip PDF is empty.");
   }
-
-  const blob = await response.blob();
+  const safeName = (filename || fallbackFileName || "payslip.pdf").replace(/[/\\<>:"|?*]/g, "_");
   const objectUrl = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = objectUrl;
-  link.download = fallbackFileName;
+  link.download = safeName;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);

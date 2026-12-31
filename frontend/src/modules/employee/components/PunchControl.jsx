@@ -47,6 +47,7 @@ export function PunchControl({ compact = false, className = '' }) {
   const [locationDrawerOpen, setLocationDrawerOpen] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
   const [pendingLocation, setPendingLocation] = useState(null);
+  const [gpsError, setGpsError] = useState('');
   const [gpsCheckInDrawer, setGpsCheckInDrawer] = useState(false);
   const [checkInMode, setCheckInMode] = useState(todayData?.workMode || 'Office');
 
@@ -70,6 +71,7 @@ export function PunchControl({ compact = false, className = '' }) {
     const activeMode = typeof overrideMode === 'string' ? overrideMode : (todayData?.workMode || 'Office');
     setCheckInMode(activeMode);
     setPendingLocation(null);
+    setGpsError('');
     setIsLocating(true);
     setGpsCheckInDrawer(true);
     try {
@@ -77,12 +79,18 @@ export function PunchControl({ compact = false, className = '' }) {
       setPendingLocation(loc);
     } catch (err) {
       console.warn('GPS location error:', err);
+      setGpsError(err?.message || 'Unable to capture live GPS location. Enable location access and try again.');
     } finally {
       setIsLocating(false);
     }
   };
 
   const confirmPunchIn = async () => {
+    const isOfficeMode = String(checkInMode || 'Office').trim().toLowerCase() === 'office';
+    if (isOfficeMode && (gpsError || !pendingLocation || pendingLocation.isSimulated || pendingLocation.latitude == null || pendingLocation.longitude == null)) {
+      showToast(gpsError || 'Live GPS location is required for Office check-in. Enable location permission and try again.');
+      return;
+    }
     try {
       const res = await punchIn(checkInMode, '', pendingLocation);
       setGpsCheckInDrawer(false);
@@ -224,7 +232,10 @@ export function PunchControl({ compact = false, className = '' }) {
           footer={
             <div className="flex gap-2">
               <SecondaryButton onClick={() => setGpsCheckInDrawer(false)}>Cancel</SecondaryButton>
-              <PrimaryButton onClick={confirmPunchIn} disabled={isLocating}>
+              <PrimaryButton
+                onClick={confirmPunchIn}
+                disabled={isLocating || (String(checkInMode || 'Office').trim().toLowerCase() === 'office' && (Boolean(gpsError) || !pendingLocation || Boolean(pendingLocation?.isSimulated)))}
+              >
                 {isLocating ? 'Locating...' : 'Confirm & Check In'}
               </PrimaryButton>
             </div>
@@ -249,6 +260,13 @@ export function PunchControl({ compact = false, className = '' }) {
                   </button>
                 ))}
               </div>
+              <p className="text-[10px] text-muted leading-snug">
+                {checkInMode === 'Office'
+                  ? 'Office: requires live device GPS inside the configured campus geofence.'
+                  : checkInMode === 'Work from home'
+                    ? 'Work from home (WFH): working from your home location under company WFH policy.'
+                    : 'Remote: authorized off-site, field, or travel work outside home and office.'}
+              </p>
             </div>
 
             {isLocating ? (
@@ -257,6 +275,11 @@ export function PunchControl({ compact = false, className = '' }) {
                 <p className="font-semibold text-ink">Acquiring High-Precision GPS Lock...</p>
                 <p className="text-muted text-[11px]">Connecting to device location satellites</p>
               </div>
+            ) : gpsError && String(checkInMode || 'Office').trim().toLowerCase() === 'office' ? (
+              <div className="p-4 rounded-tpl bg-bad/10 border border-bad/30 text-bad space-y-1">
+                <p className="font-semibold">Live GPS Required for Office Check-In</p>
+                <p className="text-[11px]">{gpsError}</p>
+              </div>
             ) : pendingLocation ? (
               <div className="space-y-3">
                 <LocationMap activeLocation={pendingLocation} workMode={checkInMode} height={200} />
@@ -264,7 +287,7 @@ export function PunchControl({ compact = false, className = '' }) {
                   <div className="flex justify-between items-center">
                     <span className="font-semibold text-ink">Geofence Compliance:</span>
                     <Tag color={pendingLocation.inGeofence ? 'good' : 'warn'}>
-                      {pendingLocation.inGeofence ? '✓ In Geofence' : 'Remote Geotag'}
+                      {pendingLocation.inGeofence ? '✓ In Geofence' : 'Outside Geofence'}
                     </Tag>
                   </div>
                   <p className="text-muted text-[11px]">
@@ -519,7 +542,10 @@ export function PunchControl({ compact = false, className = '' }) {
         footer={
           <div className="flex gap-2">
             <SecondaryButton onClick={() => setGpsCheckInDrawer(false)}>Cancel</SecondaryButton>
-            <PrimaryButton onClick={confirmPunchIn} disabled={isLocating}>
+            <PrimaryButton
+              onClick={confirmPunchIn}
+              disabled={isLocating || (String(checkInMode || 'Office').trim().toLowerCase() === 'office' && (Boolean(gpsError) || !pendingLocation || Boolean(pendingLocation?.isSimulated)))}
+            >
               {isLocating ? 'Locating...' : 'Confirm & Check In'}
             </PrimaryButton>
           </div>
@@ -557,6 +583,13 @@ export function PunchControl({ compact = false, className = '' }) {
                 <span className="font-semibold text-ink block">{pendingLocation.address}</span>
                 <span className="text-muted font-mono">{formatCoordinates(pendingLocation.latitude, pendingLocation.longitude)}</span>
               </div>
+              <p className="text-[10px] text-muted leading-snug">
+                {checkInMode === 'Office'
+                  ? 'Office: requires live device GPS inside the configured campus geofence.'
+                  : checkInMode === 'Work from home'
+                    ? 'Work from home (WFH): working from your home location under company WFH policy.'
+                    : 'Remote: authorized off-site, field, or travel work outside home and office.'}
+              </p>
             </div>
           ) : null}
         </div>

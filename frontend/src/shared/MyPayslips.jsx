@@ -1,21 +1,11 @@
 import React, { useState } from 'react';
-import { API_BASE, apiClient, buildHeaders } from '../api/client.js';
+import { apiClient } from '../api/client.js';
 import { useLiveData } from '../hooks/useLiveData.js';
 import { formatRupees, readPayslip } from '../utils/payslip.js';
+import { downloadPayslipPdf } from './payroll/payrollApi.js';
 import { Button, Message, Panel, Tag } from './ui.jsx';
 
 const loadPayslips = async () => ((await apiClient.get('/v1/payroll/payslips?mine=true')).data || []).map(readPayslip);
-
-async function downloadPdf(slip) {
-  const res = await fetch(`${API_BASE}/v1/payroll/payslips/${encodeURIComponent(slip.id)}/pdf`, { headers: await buildHeaders() });
-  if (!res.ok) throw new Error('The payslip PDF could not be downloaded.');
-  const url = URL.createObjectURL(await res.blob());
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `Payslip ${slip.month}.pdf`;
-  link.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 
 function Lines({ title, items, total }) {
   return (
@@ -34,18 +24,29 @@ export default function MyPayslips() {
   const { data: slips, loading, error } = useLiveData(loadPayslips, ['payroll']);
   const [selectedId, setSelectedId] = useState('');
   const [downloadError, setDownloadError] = useState('');
+  const [downloading, setDownloading] = useState(false);
   const slip = slips.find((item) => item.id === selectedId) || slips[0];
+
+  const handleDownload = async () => {
+    if (!slip || downloading) return;
+    setDownloading(true);
+    setDownloadError('');
+    try {
+      await downloadPayslipPdf(slip.id, `Payslip ${slip.month}.pdf`);
+    } catch (err) {
+      setDownloadError(err?.message || 'The payslip PDF could not be downloaded.');
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   const picker = slip && (
     <>
       <select className="sh-select" aria-label="Pay month" value={slip.id} onChange={(e) => setSelectedId(e.target.value)}>
         {slips.map((item) => <option key={item.id} value={item.id}>{item.month}</option>)}
       </select>
-      <Button
-        tone="primary"
-        onClick={() => { setDownloadError(''); downloadPdf(slip).catch((err) => setDownloadError(err.message)); }}
-      >
-        Download PDF
+      <Button tone="primary" disabled={downloading} onClick={handleDownload}>
+        {downloading ? 'Downloading…' : 'Download PDF'}
       </Button>
     </>
   );

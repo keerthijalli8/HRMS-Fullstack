@@ -32,6 +32,16 @@
     transition: background 0.3s ease, color 0.3s ease;
   }
 
+  ::selection {
+    background-color: var(--selection-bg, #0f766e);
+    color: var(--selection-ink, #ffffff);
+  }
+
+  ::-moz-selection {
+    background-color: var(--selection-bg, #0f766e);
+    color: var(--selection-ink, #ffffff);
+  }
+
   img,
   picture,
   video,

@@ -154,7 +154,11 @@ def swagger_login(payload: LoginRequest, db: Session = Depends(get_db)):
             ).first()
 
     if not user or not verify_pbkdf2_password(payload.password, user.password_hash):
-        raise AppError(status.HTTP_401_UNAUTHORIZED, "Invalid credentials.")
+        raise AppError(
+            status.HTTP_401_UNAUTHORIZED,
+            "Invalid email or password. Please try again.",
+            code="INVALID_CREDENTIALS",
+        )
 
     if user.is_locked:
         raise AppError(
@@ -266,6 +270,20 @@ def refresh_access_token(payload: RefreshRequest, db: Session = Depends(get_db))
     if not emp:
         raise AppError(status.HTTP_403_FORBIDDEN, "Employee account not found.", code="EMPLOYEE_NOT_FOUND")
 
+    account = db.scalars(
+        select(UserAccount).where(UserAccount.employee_id == emp.id)
+    ).first()
+    if not account or account.is_locked:
+        raise AppError(
+            status.HTTP_403_FORBIDDEN,
+            "Account is locked or unavailable.",
+            code="ACCOUNT_LOCKED",
+        )
+
+    from app.core.security import ensure_tenant_access, resolve_employee_tenant_context
+    organization, tenant = resolve_employee_tenant_context(db, emp)
+    ensure_tenant_access(emp.role, organization, tenant, db)
+
     access = get_employee_access_status(db, emp.id)
     if not access["canLogin"]:
         raise AppError(
@@ -375,17 +393,42 @@ def change_password(
     user: CurrentUser = Depends(authenticate),
     db: Session = Depends(get_db),
 ):
-    """Verify current password, store upgraded PBKDF2-SHA512 hash, and revoke prior sessions."""
-    account = db.scalars(
-        select(UserAccount).where(UserAccount.employee_id == user.employee_id)
-    ).first()
-    if not account or not verify_pbkdf2_password(payload.currentPassword, account.password_hash):
+    """Verify current password, enforce complexity, lock row, store PBKDF2 hash, and revoke prior sessions."""
+    if not user.can_login:
+        raise AppError(status.HTTP_403_FORBIDDEN, "Account access is restricted.")
+
+    stmt = select(UserAccount).where(UserAccount.employee_id == user.employee_id)
+    if user.id:
+        stmt = stmt.where(UserAccount.id == user.id)
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        stmt = stmt.with_for_update()
+    account = db.scalars(stmt).first()
+
+    if not account or account.is_locked:
+        raise AppError(status.HTTP_403_FORBIDDEN, "Account is unavailable.")
+    if not verify_pbkdf2_password(payload.currentPassword, account.password_hash):
         raise AppError(status.HTTP_400_BAD_REQUEST, "Current password is incorrect.", code="INVALID_CURRENT_PASSWORD")
     if payload.currentPassword == payload.newPassword:
         raise AppError(status.HTTP_400_BAD_REQUEST, "New password must be different from current password.")
-    account.password_hash = hash_pbkdf2_password(payload.newPassword)
+    password = payload.newPassword
+    if not (
+        any(c.isupper() for c in password)
+        and any(c.isdigit() for c in password)
+        and any(not c.isalnum() and not c.isspace() for c in password)
+    ):
+        raise AppError(
+            status.HTTP_400_BAD_REQUEST,
+            "Password must contain an uppercase letter, number and special character.",
+            code="WEAK_PASSWORD",
+        )
+
+    account.password_hash = hash_pbkdf2_password(password)
     revoke_employee_sessions(db, user.employee_id, bump_token_version=True)
-    db.commit()
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise AppError(status.HTTP_500_INTERNAL_SERVER_ERROR, "Unable to save password. Please try again.")
     return {"success": True, "message": "Password updated successfully. Please sign in again."}
 
 
@@ -440,68 +483,6 @@ def update_my_profile(
 @router.get("/access-status")
 def get_my_access_status(user: CurrentUser = Depends(authenticate), db: Session = Depends(get_db)):
     return {"success": True, "data": get_employee_access_status(db, user.employee_id)}
-
-
-
-class ChangePasswordRequest(BaseModel):
-    currentPassword: str = Field(..., min_length=1, max_length=256)
-    newPassword: str = Field(..., min_length=8, max_length=128)
-
-
-@router.post("/change-password")
-def change_my_password(
-    payload: ChangePasswordRequest,
-    user: CurrentUser = Depends(authenticate),
-    db: Session = Depends(get_db),
-):
-    from app.core.security import hash_pbkdf2_password
-
-    if not user.can_login:
-        raise AppError(403, "Account access is restricted.")
-
-    account = db.scalars(
-        select(UserAccount).where(
-            UserAccount.id == user.id,
-            UserAccount.employee_id == user.employee_id
-        ).with_for_update()
-    ).first()
-
-    if not account or account.is_locked:
-        raise AppError(403, "Account is unavailable.")
-
-    if not verify_pbkdf2_password(
-        payload.currentPassword,
-        account.password_hash
-    ):
-        raise AppError(400, "Current password is incorrect.")
-
-    password = payload.newPassword
-
-    if password == payload.currentPassword:
-        raise AppError(400, "New password must be different.")
-
-    if not (
-        any(c.isupper() for c in password)
-        and any(c.isdigit() for c in password)
-        and any(not c.isalnum() and not c.isspace() for c in password)
-    ):
-        raise AppError(
-            400,
-            "Password must contain an uppercase letter, number and special character."
-        )
-
-    account.password_hash = hash_pbkdf2_password(password)
-
-    try:
-        db.commit()
-    except Exception:
-        db.rollback()
-        raise AppError(500, "Unable to save password. Please try again.")
-
-    return {
-        "success": True,
-        "message": "Password updated successfully."
-    }
 
 
 def _rls_block_message() -> str:

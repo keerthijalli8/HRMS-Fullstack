@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../../auth/AuthContext.jsx";
+import { appAlert } from "../../../components/AppDialog.jsx";
 import { getRoleDisplayLabel } from "../../../auth/roles.js";
 import {
   Users,
@@ -475,7 +476,7 @@ function Dashboard() {
         location,
         checkInLocation: location,
         notes: late ? "Late Arrival" : undefined,
-      }).catch(() => {});
+      });
       saveAttendanceRecord(next);
       setSession(next);
       setAttendanceFeedback(late ? "Check-in saved. Your status is Late Arrival." : "Check-in saved. You are Present / On Time.");
@@ -489,14 +490,15 @@ function Dashboard() {
         });
       } catch (error) {
         console.error("Check-in was recorded, but audit history could not be updated.", error);
-        alert("Your check-in was recorded, but its audit-history entry could not be saved.");
+        appAlert("Your check-in was recorded, but its audit-history entry could not be saved.", "Audit Warning");
       }
     } catch (error) {
       console.error("Unable to save the check-in.", error);
-      alert(
+      appAlert(
         error?.message?.includes("GPS")
           ? "Unable to capture GPS location. Please enable location permission and try again. Your check-in was not recorded."
-          : "Unable to save your check-in. It was not recorded."
+          : "Unable to save your check-in. It was not recorded.",
+        "Check-in Failed"
       );
     } finally {
       attendanceMutationInProgress.current = false;
@@ -531,13 +533,13 @@ function Dashboard() {
         type: "Break",
         reason: "",
         start: timestamp,
-      }).catch(() => {});
+      });
       saveAttendanceRecord(next);
       setSession(next);
       setAttendanceFeedback("Your break has started.");
     } catch (error) {
       console.error("Unable to start break.", error);
-      alert("Unable to start break. Please try again.");
+      appAlert("Unable to start break. Please try again.", "Break Error");
     } finally {
       attendanceMutationInProgress.current = false;
       setIsSubmittingAttendance(false);
@@ -548,7 +550,7 @@ function Dashboard() {
     event.preventDefault();
     const reason = earlyCheckoutReason.trim();
     if (!reason) {
-      alert("Please provide a reason for your early check-out.");
+      appAlert("Please provide a reason for your early check-out.", "Reason Required");
       return;
     }
     await completeCheckOut(reason);
@@ -581,13 +583,13 @@ function Dashboard() {
         workDate: attendanceDate,
         end,
         breakMinutes: totalBreakMinutes,
-      }).catch(() => {});
+      });
       saveAttendanceRecord(next);
       setSession(next);
       setAttendanceFeedback("Your break has ended. Work resumed.");
     } catch (error) {
       console.error("Unable to save the break end time.", error);
-      alert("Your break is still active because its end time could not be saved.");
+      appAlert("Your break is still active because its end time could not be saved.", "Break Error");
     } finally {
       attendanceMutationInProgress.current = false;
       setIsSubmittingAttendance(false);
@@ -597,7 +599,7 @@ function Dashboard() {
   const completeCheckOut = async (reason = "") => {
     if (!isCheckedIn || isCheckedOut || isCapturingLocation || attendanceMutationInProgress.current) return;
     if (isOnBreak) {
-      alert("Please end your break before checking out.");
+      appAlert("Please end your break before checking out.", "Break Active");
       return;
     }
 
@@ -627,7 +629,7 @@ function Dashboard() {
         location,
         checkOutLocation: location,
         notes: isEarly ? reason.trim() : undefined,
-      }).catch(() => {});
+      });
       saveAttendanceRecord(next);
       setSession(next);
       setShowEarlyCheckoutModal(false);
@@ -646,12 +648,13 @@ function Dashboard() {
         });
       } catch (error) {
         console.error("Check-out was recorded, but audit history could not be updated.", error);
-        alert("Your check-out was recorded, but its audit-history entry could not be saved.");
+        appAlert("Your check-out was recorded, but its audit-history entry could not be saved.", "Audit Warning");
       }
     } catch (error) {
       console.error("Unable to save the check-out.", error);
-      alert(
-        "Unable to save your check-out. It was not recorded; please try again."
+      appAlert(
+        "Unable to save your check-out. It was not recorded; please try again.",
+        "Check-out Failed"
       );
     } finally {
       attendanceMutationInProgress.current = false;
@@ -663,7 +666,7 @@ function Dashboard() {
   const handleCheckOut = () => {
     if (!isCheckedIn || isCheckedOut || isCapturingLocation || isSubmittingAttendance) return;
     if (isOnBreak) {
-      alert("Please end your break before checking out.");
+      appAlert("Please end your break before checking out.", "Break Active");
       return;
     }
     if (isEarlyCheckOut(new Date(), attendanceSettings)) {
@@ -692,7 +695,7 @@ function Dashboard() {
       leave: "/admin/leaves/records?filter=Approved",
       late: `/admin/attendance/records?filter=Late&date=${encodeURIComponent(attendanceDate)}`,
       "pending-leave": "/admin/leaves/records?filter=Pending",
-      "pending-documents": "/admin/documents/records?filter=Pending",
+      "pending-documents": "/admin/employees/records?filter=all",
       "completed-reviews": "/admin/performance/records?filter=completed",
       "pending-reviews": "/admin/performance/records?filter=pending",
       "open-support": "/admin/support/records?filter=Open",

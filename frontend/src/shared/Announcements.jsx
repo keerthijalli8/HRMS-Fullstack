@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { apiClient } from '../api/index.js';
 import { useLiveData } from '../hooks/useLiveData.js';
 import { Button, DataTable, Field, Message, Panel, Tag } from './ui.jsx';
+import { appConfirm } from '../components/AppDialog.jsx';
 
 const STATUSES = ['Published', 'Scheduled', 'Draft', 'Archived'];
 const PRIORITIES = ['Normal', 'Important', 'Urgent'];
@@ -194,8 +195,8 @@ export default function Announcements({ currentUserId, teamOnly = false, readOnl
       expiresAt: String(row.expiresAt || '').slice(0, 10),
     });
   };
-  const remove = (row) => {
-    if (window.confirm(`Delete "${row.title}"?`)) run(() => apiClient.delete(url(row)), 'The announcement was deleted.');
+  const remove = async (row) => {
+    if (await appConfirm(`Delete "${row.title}"?`, { title: "Delete Announcement", confirmLabel: "Delete", destructive: true })) run(() => apiClient.delete(url(row)), 'The announcement was deleted.');
   };
 
   const canChange = (row) => !readOnly && (!teamOnly || row.createdById === currentUserId);

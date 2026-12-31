@@ -4,6 +4,7 @@ import { MetricCard, PageHeader, SectionCard, StatusBadge } from "../components/
 import useLocalStorage from "../hooks/use_localstorage";
 import "../style/Modules.css";
 import { downloadCsv } from "../utils/downloadCsv";
+import { appConfirm } from "../../../components/AppDialog.jsx";
 
 const seed = {
   recruitment: [
@@ -70,8 +71,8 @@ export default function AdminDirectory({ type }) {
     setEditingId(item.id);
     setShowForm(true);
   };
-  const deleteRecord = (item) => {
-    if (!window.confirm(`Delete ${item.title}?`)) return;
+  const deleteRecord = async (item) => {
+    if (!(await appConfirm(`Delete ${item.title}?`, { title: "Delete Record", confirmLabel: "Delete", destructive: true }))) return;
     setRecords((current) => current.filter((row) => row.id !== item.id));
   };
   return <div className="module-page">

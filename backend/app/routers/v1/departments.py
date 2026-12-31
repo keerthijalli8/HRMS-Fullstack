@@ -7,7 +7,7 @@ import secrets
 
 from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -45,7 +45,7 @@ def _serialize_dept(d: Department, employee_count: int = 0) -> dict:
         "name": d.name,
         "code": d.code,
         "head_name": d.head_name,
-        "location": d.location,
+        "location": getattr(d, "location", None),
         "description": d.description,
         "status": d.status,
         "manager_id": d.manager_id,
@@ -60,7 +60,10 @@ def list_departments(user: CurrentUser = Depends(authenticate), db: Session = De
     tenant_id = require_verified_tenant_context(db, user)
     rows = db.scalars(
         select(Department)
-        .where(Department.tenant_id == tenant_id)
+        .where(
+            or_(Department.tenant_id == tenant_id, Department.tenant_id.is_(None)),
+            or_(Department.organization_id == user.organization_id, Department.organization_id.is_(None)),
+        )
         .order_by(Department.name.asc())
     ).all()
     employees = db.scalars(
@@ -198,7 +201,7 @@ def create_department(
         name=payload.name.strip(),
         code=payload.code.strip().upper(),
         head_name=payload.headName,
-        location=payload.location.strip() if payload.location else None,
+        location=payload.location.strip() or None if payload.location is not None else None,
         description=payload.description,
         status=payload.status.strip() or "Active",
         manager_id=payload.managerId,
@@ -208,9 +211,9 @@ def create_department(
     db.add(dept)
     try:
         db.commit()
-    except IntegrityError as exc:
+    except IntegrityError:
         db.rollback()
-        raise AppError(status.HTTP_400_BAD_REQUEST, f"Department already exists: {exc.orig}")
+        raise AppError(status.HTTP_409_CONFLICT, "A department with this name or code already exists.")
     return {"success": True, "id": dept_id, "data": _serialize_dept(dept)}
 
 
@@ -242,7 +245,11 @@ def update_department(
         dept.status = payload.status.strip()
     if payload.managerId is not None:
         dept.manager_id = payload.managerId
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise AppError(status.HTTP_409_CONFLICT, "A department with this name or code already exists.")
     return {"success": True, "id": dept.id, "data": _serialize_dept(dept)}
 
 

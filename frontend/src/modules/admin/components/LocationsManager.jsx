@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Building2, Edit3, Eye, Layers, MapPin, Plus, Save, Trash2, Upload, X } from "lucide-react";
 import { apiClient, hasBackendSession } from "../../../api/index.js";
+import { appConfirm } from "../../../components/AppDialog.jsx";
 
 const EMPTY_LOCATION = {
   id: "",
@@ -108,7 +109,7 @@ export function LocationsManager({ onLocationsChange }) {
   };
 
   const deleteLocation = async (loc) => {
-    if (!window.confirm(`Delete location "${loc.name}"?`)) return;
+    if (!(await appConfirm(`Delete location "${loc.name}"?`, { title: "Delete Location", confirmLabel: "Delete", destructive: true }))) return;
     setError("");
     try {
       await apiClient.delete(`/v1/organization/locations/${encodeURIComponent(loc.id)}`);
@@ -152,7 +153,7 @@ export function LocationsManager({ onLocationsChange }) {
   };
 
   const deleteFloor = async (locId, floorId) => {
-    if (!window.confirm("Delete this floor?")) return;
+    if (!(await appConfirm("Delete this floor?", { title: "Delete Floor", confirmLabel: "Delete", destructive: true }))) return;
     try {
       const res = await apiClient.delete(
         `/v1/organization/locations/${encodeURIComponent(locId)}/floors/${encodeURIComponent(floorId)}`

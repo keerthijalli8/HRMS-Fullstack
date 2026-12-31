@@ -1,5 +1,7 @@
 // src/modules/auth/pages/Login.jsx
 import React, { useState, useRef, useEffect } from 'react';
+import { appAlert } from '../../../components/AppDialog.jsx';
+import { formatLoginError } from '../utils/loginErrors.js';
 import { useNavigate, Link } from 'react-router-dom';
 import {
   Eye,
@@ -450,7 +452,7 @@ export function Login() {
       passwordSubmittingRef.current = false;
       setLoading(false);
       setShakeKey((k) => k + 1);
-      setErrorMessage(err.message || 'Login failed. Please check credentials.');
+      setErrorMessage(formatLoginError(err));
     }
   };
 
@@ -641,7 +643,7 @@ export function Login() {
                 href="#privacy"
                 onClick={(e) => {
                   e.preventDefault();
-                  alert('Biometric vector templates are SHA-256 encrypted.');
+                  appAlert('Biometric vector templates are SHA-256 encrypted.', 'Privacy Policy');
                 }}
                 className="login-link font-semibold underline-offset-2 hover:underline rounded px-0.5"
               >
@@ -652,7 +654,7 @@ export function Login() {
                 href="#terms"
                 onClick={(e) => {
                   e.preventDefault();
-                  alert('Authorized company personnel and contractors only.');
+                  appAlert('Authorized company personnel and contractors only.', 'Terms');
                 }}
                 className="login-link font-semibold underline-offset-2 hover:underline rounded px-0.5"
               >

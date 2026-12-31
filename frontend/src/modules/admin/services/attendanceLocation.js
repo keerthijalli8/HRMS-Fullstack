@@ -14,7 +14,7 @@ export async function captureCurrentLocation(options = {}) {
     workMode: options.workMode || 'Office',
     officeKey: options.officeKey || 'hyderabad',
     timeoutMs: options.timeoutMs ?? 8000,
-    allowFallback: true,
+    allowFallback: false,
   });
 }
 
@@ -33,6 +33,6 @@ export async function captureAttendanceLocation(options = {}) {
     workMode: options.workMode || 'Office',
     officeKey: options.officeKey || 'hyderabad',
     timeoutMs: options.timeoutMs ?? 8000,
-    allowFallback: true,
+    allowFallback: false,
   });
 }

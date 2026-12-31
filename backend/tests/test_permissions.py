@@ -212,8 +212,8 @@ def test_individual_user_override_takes_precedence_over_role(perm_env):
 
     leave_payload = {
         "leaveType": "Sick Leave",
-        "startDate": "2026-12-26",
-        "endDate": "2026-12-27",
+        "startDate": "2026-12-28",
+        "endDate": "2026-12-29",
         "reason": "Doctor appointment",
     }
 
@@ -266,8 +266,8 @@ def test_it_admin_can_apply_casual_and_annual_leave(perm_env):
         "/api/v1/leaves",
         json={
             "leaveType": "Annual Leave",
-            "startDate": "2026-12-18",
-            "endDate": "2026-12-19",
+            "startDate": "2026-12-17",
+            "endDate": "2026-12-18",
             "days": 2,
             "reason": "IT Admin portal leave request",
         },

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { createPortal } from "react-dom";
 import { apiClient, getStoredToken, hasBackendSession } from "../../../../api/index.js";
+import { appConfirm, appPrompt } from "../../../../components/AppDialog.jsx";
 import { subscribeLiveSync } from "../../../../services/liveSync.js";
 import {
   Building2,
@@ -1073,7 +1074,7 @@ export default function TenantManagement() {
       setLicenseMessage("This branch has related employees and was marked Inactive instead of being deleted.");
       return;
     }
-    if (!window.confirm(`Delete ${branch.name}? This cannot be undone in this session.`)) return;
+    if (!(await appConfirm(`Delete ${branch.name}? This cannot be undone in this session.`, { title: "Delete Branch", confirmLabel: "Delete", destructive: true }))) return;
     const token = getStoredToken();
     if (token && !token.startsWith("hrms-test-only:") && String(branch.id).startsWith("BR_")) {
       try {
@@ -1467,14 +1468,15 @@ export default function TenantManagement() {
     const nextStatus =
       tenant.status === "Suspended" ? "Active" : "Suspended";
 
-    const confirmed = window.confirm(
-      `${nextStatus === "Active" ? "Reactivate" : "Suspend"} ${tenant.name}?`
+    const confirmed = await appConfirm(
+      `${nextStatus === "Active" ? "Reactivate" : "Suspend"} ${tenant.name}?`,
+      { title: `${nextStatus === "Active" ? "Reactivate" : "Suspend"} Tenant`, confirmLabel: nextStatus === "Active" ? "Reactivate" : "Suspend", destructive: nextStatus !== "Active" }
     );
 
     if (!confirmed) return;
     let suspensionReason = tenant.suspensionReason || "";
     if (nextStatus === "Suspended") {
-      const enteredReason = window.prompt(`Enter a suspension reason for ${tenant.name}:`);
+      const enteredReason = await appPrompt(`Enter a suspension reason for ${tenant.name}:`, "", { title: "Suspension Reason", required: true });
       if (enteredReason === null) return;
       suspensionReason = enteredReason;
       if (!suspensionReason.trim()) {
@@ -1736,11 +1738,12 @@ export default function TenantManagement() {
     setLicenseMessage(`License details downloaded for ${license.company}.`);
   };
 
-  const regenerateLicense = (license) => {
+  const regenerateLicense = async (license) => {
     const tenant = tenants.find((item) => item.id === license.tenantId);
     const companyName = tenant?.name || license.company;
-    const confirmed = window.confirm(
-      `Regenerate the license for ${companyName}? The existing key will stop working immediately and the company must activate the new key.`
+    const confirmed = await appConfirm(
+      `Regenerate the license for ${companyName}? The existing key will stop working immediately and the company must activate the new key.`,
+      { title: "Regenerate License", confirmLabel: "Regenerate", destructive: true }
     );
     if (!confirmed) return;
     try {
@@ -1823,13 +1826,14 @@ export default function TenantManagement() {
   };
 
   const changeLicenseStatus = async (license, status) => {
-    const confirmed = window.confirm(
-      `${status === "Suspended" ? "Suspend" : status === "Terminated" ? "Terminate" : status === "Revoked" ? "Revoke" : "Reactivate"} the license for ${license.company}?`
+    const confirmed = await appConfirm(
+      `${status === "Suspended" ? "Suspend" : status === "Terminated" ? "Terminate" : status === "Revoked" ? "Revoke" : "Reactivate"} the license for ${license.company}?`,
+      { title: "Update License Status", confirmLabel: "Confirm", destructive: status !== "Active" }
     );
     if (!confirmed) return;
     let suspensionReason = "";
     if (status === "Suspended") {
-      suspensionReason = window.prompt(`Enter a suspension reason for ${license.company}:`);
+      suspensionReason = await appPrompt(`Enter a suspension reason for ${license.company}:`, "", { title: "Suspension Reason", required: true });
       if (suspensionReason === null) return;
       if (!suspensionReason.trim()) {
         setLicenseMessage("A suspension reason is required.");
@@ -1996,14 +2000,15 @@ export default function TenantManagement() {
   };
 
   const rejectActivationApplication = async (license) => {
-    const reason = window.prompt(`Enter a rejection reason for ${license.company}:`);
+    const reason = await appPrompt(`Enter a rejection reason for ${license.company}:`, "", { title: "Rejection Reason", required: true });
     if (reason === null) return;
     if (!reason.trim()) {
       setLicenseMessage("A rejection reason is required.");
       return;
     }
-    const confirmed = window.confirm(
-      `Reject ${license.company}'s application with this reason?\n\n${reason.trim()}`
+    const confirmed = await appConfirm(
+      `Reject ${license.company}'s application with this reason?\n\n${reason.trim()}`,
+      { title: "Reject Application", confirmLabel: "Reject", destructive: true }
     );
     if (!confirmed) return;
 
@@ -2044,8 +2049,9 @@ export default function TenantManagement() {
       setLicenseMessage(validation.message);
       return;
     }
-    const confirmed = window.confirm(
-      `Reopen ${license.company}'s application for review?`
+    const confirmed = await appConfirm(
+      `Reopen ${license.company}'s application for review?`,
+      { title: "Reopen Application", confirmLabel: "Reopen" }
     );
     if (!confirmed) return;
 
@@ -2076,8 +2082,9 @@ export default function TenantManagement() {
 
   const reactivateCompany = async (license) => {
     const tenant = tenants.find((item) => item.id === license.tenantId);
-    const confirmed = window.confirm(
-      `Reactivate ${license.company}? The license and company record must pass validation.`
+    const confirmed = await appConfirm(
+      `Reactivate ${license.company}? The license and company record must pass validation.`,
+      { title: "Reactivate License", confirmLabel: "Reactivate" }
     );
     if (!confirmed) return;
     const restoredLicense = { ...license, status: "Active" };
