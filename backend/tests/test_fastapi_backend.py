@@ -1188,7 +1188,7 @@ def test_cross_dashboard_sync_and_rbac_across_all_portals(client: TestClient):
 
     # Test 3: Leave Workflow (Employee A applies -> HR reviews -> Employee A balance updated)
     bal_before = client.get("/api/v1/leaves/balances", headers=empa_h).json()["data"]["casual"]["available"]
-    lv = client.post("/api/v1/leaves", headers=empa_h, json={"leaveType": "Casual", "startDate": "2026-12-10", "endDate": "2026-12-11", "days": 2, "reason": "Personal trip"})
+    lv = client.post("/api/v1/leaves", headers=empa_h, json={"leaveType": "Casual", "startDate": "2027-01-11", "endDate": "2027-01-12", "days": 2, "reason": "Personal trip"})
     assert lv.status_code == 201
     lv_id = lv.json()["id"]
 

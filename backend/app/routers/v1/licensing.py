@@ -1097,7 +1097,15 @@ async def payment_gateway_webhook(
     if not isinstance(event, dict):
         raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid JSON webhook payload.")
     event_name = str(event.get("event") or "")
-    entity = event.get("payload", {}).get("payment", {}).get("entity", {})
+    payload_obj = event.get("payload") if "payload" in event else {}
+    if not isinstance(payload_obj, dict):
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid JSON webhook payload.")
+    payment_obj = payload_obj.get("payment") if "payment" in payload_obj else {}
+    if not isinstance(payment_obj, dict):
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid JSON webhook payload.")
+    entity = payment_obj.get("entity") if "entity" in payment_obj else {}
+    if not isinstance(entity, dict):
+        raise AppError(status.HTTP_400_BAD_REQUEST, "Invalid JSON webhook payload.")
     order_id = entity.get("order_id")
     gateway_payment_id = entity.get("id")
     if not order_id:

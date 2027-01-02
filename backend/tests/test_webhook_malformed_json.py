@@ -101,3 +101,42 @@ def test_webhook_signed_valid_json_without_order_id_returns_200_ignored(webhook_
     )
     assert res.status_code == 200, res.text
     assert res.json() == {"received": True, "ignored": True}
+
+
+@pytest.mark.parametrize(
+    "raw_body",
+    [
+        b'{"payload": null}',
+        b'{"payload": {"payment": null}}',
+        b'{"payload": {"payment": {"entity": null}}}',
+        b'{"payload": "string"}',
+        b'{"payload": []}',
+        b'{"payload": {"payment": "string"}}',
+        b'{"payload": {"payment": []}}',
+        b'{"payload": {"payment": {"entity": "string"}}}',
+        b'{"payload": {"payment": {"entity": []}}}',
+    ],
+)
+def test_webhook_signed_null_or_non_dict_nested_payload_returns_400(
+    webhook_client: TestClient, raw_body: bytes
+):
+    res = webhook_client.post(
+        "/api/v1/payments/webhook",
+        headers={"X-Razorpay-Signature": _sign(raw_body), "Content-Type": "application/json"},
+        content=raw_body,
+    )
+    assert res.status_code == 400, f"{raw_body!r} -> {res.status_code}: {res.text}"
+    assert res.json()["message"] == "Invalid JSON webhook payload."
+    assert "AttributeError" not in res.text
+    assert "Traceback" not in res.text
+
+
+def test_webhook_signed_missing_payload_returns_200_ignored(webhook_client: TestClient):
+    body = b'{"event": "payment.captured"}'
+    res = webhook_client.post(
+        "/api/v1/payments/webhook",
+        headers={"X-Razorpay-Signature": _sign(body), "Content-Type": "application/json"},
+        content=body,
+    )
+    assert res.status_code == 200, res.text
+    assert res.json() == {"received": True, "ignored": True}

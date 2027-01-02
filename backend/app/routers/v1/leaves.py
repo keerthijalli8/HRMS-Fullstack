@@ -232,6 +232,11 @@ def _tenant_of_employee(db: Session, employee_id: str) -> str | None:
     )
 
 
+def _leave_year(leave: LeaveRequest) -> int | None:
+    raw = str(getattr(leave, "start_date", "") or "")[:4]
+    return int(raw) if raw.isdigit() and len(raw) == 4 else None
+
+
 def _calculate_balances(db: Session, employee_id: str, year: int | None = None) -> dict:
     quotas = _leave_quotas(db, _tenant_of_employee(db, employee_id))
     used = {bucket: 0.0 for bucket in quotas}
@@ -634,7 +639,7 @@ def _process_manager_decision(
         "success": True,
         "id": leave.id,
         "data": serialized,
-        "balances": _calculate_balances(db, leave.employee_id),
+        "balances": _calculate_balances(db, leave.employee_id, year=_leave_year(leave)),
     }
 
 
@@ -848,7 +853,7 @@ def review_leave(
             "success": True,
             "id": leave.id,
             "data": serialized,
-            "balances": _calculate_balances(db, leave.employee_id),
+            "balances": _calculate_balances(db, leave.employee_id, year=_leave_year(leave)),
         }
     role = (user.role or "").strip().upper()
     if next_status == "Revoked":
@@ -884,7 +889,7 @@ def review_leave(
         "success": True,
         "id": leave.id,
         "data": serialized,
-        "balances": _calculate_balances(db, leave.employee_id),
+        "balances": _calculate_balances(db, leave.employee_id, year=_leave_year(leave)),
     }
 
 
@@ -908,7 +913,7 @@ def withdraw_leave(
             "success": True,
             "id": leave.id,
             "status": leave.status,
-            "balances": _calculate_balances(db, leave.employee_id),
+            "balances": _calculate_balances(db, leave.employee_id, year=_leave_year(leave)),
         }
     if leave.status != "Pending":
         raise AppError(status.HTTP_400_BAD_REQUEST, "Only Pending leave requests can be withdrawn.")
@@ -942,7 +947,7 @@ def withdraw_leave(
         "success": True,
         "id": leave.id,
         "status": leave.status,
-        "balances": _calculate_balances(db, leave.employee_id),
+        "balances": _calculate_balances(db, leave.employee_id, year=_leave_year(leave)),
     }
 
 
@@ -978,7 +983,7 @@ def cancel_approved_leave(
             "success": True,
             "id": leave.id,
             "status": leave.status,
-            "balances": _calculate_balances(db, leave.employee_id),
+            "balances": _calculate_balances(db, leave.employee_id, year=_leave_year(leave)),
         }
 
     if leave.status not in {"Pending", "Approved"}:
@@ -1060,7 +1065,7 @@ def cancel_approved_leave(
         "id": leave.id,
         "status": leave.status,
         "data": _serialize_leave(leave, employee_name, employee.department if employee else None),
-        "balances": _calculate_balances(db, leave.employee_id),
+        "balances": _calculate_balances(db, leave.employee_id, year=_leave_year(leave)),
     }
 
 
@@ -1223,7 +1228,7 @@ def request_leave_date_change(
         "id": change_id,
         "originalLeaveId": leave.id,
         "data": _serialize_leave(change_req, employee_name, employee.department if employee else None),
-        "balances": _calculate_balances(db, user.employee_id),
+        "balances": _calculate_balances(db, user.employee_id, year=d1.year),
     }
 
 
@@ -1288,7 +1293,7 @@ def update_leave(
         "success": True,
         "id": leave.id,
         "data": _serialize_leave(leave, emp.name if emp else None, emp.department if emp else None),
-        "balances": _calculate_balances(db, leave.employee_id),
+        "balances": _calculate_balances(db, leave.employee_id, year=_leave_year(leave)),
     }
 
 
